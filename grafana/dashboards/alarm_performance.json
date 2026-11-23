@@ -1,0 +1,56 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "title": "Active / Pending Alarms",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT alarm_key, device_id, zone_id, condition, state, last_value, severity, activated_at, pending_since FROM alarm_state WHERE state IN ('active','acknowledged','pending') ORDER BY updated_at DESC",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    },
+    {
+      "title": "Alarm Event History",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT event_timestamp, alarm_key, device_id, condition, event_type, value, severity FROM alarm_events ORDER BY event_timestamp DESC LIMIT 100",
+          "format": "table",
+          "refId": "B"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    },
+    {
+      "title": "Ground Truth Events",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "rawSql": "SELECT scenario_id, device_id, zone_id, fault_type, start_time, end_time, expected_alarm_condition, severity FROM ground_truth_events ORDER BY start_time DESC LIMIT 50",
+          "format": "table",
+          "refId": "C"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["coldchain", "alarms"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "Alarm Performance",
+  "uid": "coldchain-alarms",
+  "version": 1
+}

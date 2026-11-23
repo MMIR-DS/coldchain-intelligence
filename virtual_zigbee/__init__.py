@@ -1,0 +1,1 @@
+"""Software simulation of Zigbee device layer (NOT a real Zigbee stack)."""

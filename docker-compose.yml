@@ -1,0 +1,117 @@
+# ColdChain Intelligence – optional full stack (NOT the verified default path)
+# Requires Docker on the host. Local verified path needs only Python + SQLite.
+#
+# SECURITY: ports bind to 127.0.0.1 only. Default passwords (admin / coldchain_dev)
+# are for localhost demos. Do NOT expose this stack on a network without changing
+# secrets and enabling MQTT authentication.
+#
+# Start:  docker compose up -d --build
+# Demo:   docker compose run --rm simulator
+#
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    ports:
+      - "127.0.0.1:1883:1883"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -t '$$SYS/#' -C 1 -i health -W 3 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_USER: coldchain
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coldchain_dev}
+      POSTGRES_DB: coldchain
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ts_data:/var/lib/postgresql/data
+      - ./database/schema_postgres.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coldchain -d coldchain"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coldchain_dev}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+
+  n8n:
+    image: n8nio/n8n:1.45.0
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: admin
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_PASSWORD:-admin}
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: timescaledb
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: coldchain
+      DB_POSTGRESDB_USER: coldchain
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:-coldchain_dev}
+      WEBHOOK_URL: http://localhost:5678/
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  simulator:
+    build: .
+    command: python scripts/run_demo.py --duration 120 --interval 5 --seed 42 --delay-on 10 --require-integration
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 1883
+      USE_INPROCESS_BUS: "false"
+      COLDCHAIN_DB_URL: postgresql://coldchain:${POSTGRES_PASSWORD:-coldchain_dev}@timescaledb:5432/coldchain
+      SAMPLING_INTERVAL: "5.0"
+      SIM_SEED: "42"
+      COLDCHAIN_DATA: /data
+      COLDCHAIN_SPOOL: /data/ingestion_spool
+      COLDCHAIN_DB: /data/coldchain.db
+      GATEWAY_BUFFER: /data/gateway_buffer.db
+    volumes:
+      - spool_data:/data
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    profiles:
+      - demo
+
+volumes:
+  mosquitto_data:
+  ts_data:
+  grafana_data:
+  n8n_data:
+  spool_data:

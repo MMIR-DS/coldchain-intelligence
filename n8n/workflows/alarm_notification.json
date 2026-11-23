@@ -1,0 +1,171 @@
+{
+  "name": "ColdChain \u2013 Alarm Notification from Outbox",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "poll-trigger",
+      "name": "Poll Outbox every 15s",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        250,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE notification_outbox SET status = 'claimed', claimed_by = 'n8n', claimed_at = NOW() WHERE id IN (SELECT id FROM notification_outbox WHERE (status = 'pending' OR (status = 'claimed' AND claimed_at < NOW() - INTERVAL '5 minutes')) AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 10) RETURNING id, notification_id, payload_json, retry_count;"
+      },
+      "id": "claim-outbox",
+      "name": "Claim Pending Notifications",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        480,
+        300
+      ],
+      "notes": "Postgres FOR UPDATE SKIP LOCKED lease pattern"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.id }}",
+              "operation": "exists"
+            }
+          ]
+        }
+      },
+      "id": "has-rows",
+      "name": "Has Pending?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "alarms@coldchain.local",
+        "toEmail": "supervisor@coldchain.local",
+        "subject": "=ALARM: {{ $json.payload_json.condition || 'unknown' }}",
+        "text": "={{ JSON.stringify($json.payload_json) }}",
+        "options": {
+          "host": "mailpit",
+          "port": 1025,
+          "allowUnauthorizedCerts": true
+        }
+      },
+      "id": "send-email",
+      "name": "Send via Mailpit SMTP",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        920,
+        200
+      ],
+      "onError": "continueErrorOutput",
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE notification_outbox SET status='sent', processed_at=NOW() WHERE id={{ $json.id }};"
+      },
+      "id": "mark-sent",
+      "name": "Mark Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1140,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE notification_outbox SET status=CASE WHEN retry_count+1 >= max_retries THEN 'failed' ELSE 'pending' END, retry_count=retry_count+1, failure_reason='send_failed', claimed_by=NULL, claimed_at=NULL, next_attempt_at=CASE WHEN retry_count+1 >= max_retries THEN NULL ELSE NOW() + INTERVAL '1 minute' END WHERE id={{ $json.id }};"
+      },
+      "id": "mark-retry",
+      "name": "Schedule Retry",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1140,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Poll Outbox every 15s": {
+      "main": [
+        [
+          {
+            "node": "Claim Pending Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Pending Notifications": {
+      "main": [
+        [
+          {
+            "node": "Has Pending?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Pending?": {
+      "main": [
+        [
+          {
+            "node": "Send via Mailpit SMTP",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Send via Mailpit SMTP": {
+      "main": [
+        [
+          {
+            "node": "Mark Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Schedule Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "instanceId": "coldchain-demo"
+  }
+}

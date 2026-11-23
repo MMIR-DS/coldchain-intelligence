@@ -1,0 +1,1 @@
+"""Python MQTT subscriber / ingestion service."""

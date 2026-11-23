@@ -1,0 +1,54 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "title": "Current Temperature by Zone",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT event_timestamp AS time, temperature, zone_id FROM sensor_readings_validated ORDER BY event_timestamp DESC LIMIT 500",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    },
+    {
+      "title": "Active Alarms",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT alarm_key, device_id, zone_id, condition, state, last_value, severity, activated_at FROM alarm_state WHERE state IN ('active','acknowledged','pending') ORDER BY activated_at DESC",
+          "format": "table",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "title": "Temperature Trend (Zone 1)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "rawSql": "SELECT event_timestamp AS time, temperature FROM sensor_readings_validated WHERE zone_id='zone-1' ORDER BY event_timestamp",
+          "format": "time_series",
+          "refId": "C"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["coldchain", "operations"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "Cold Storage Operations",
+  "uid": "coldchain-ops",
+  "version": 1
+}

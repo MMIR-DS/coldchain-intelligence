@@ -1,0 +1,1 @@
+"""Edge gateway with local SQLite store-and-forward buffer."""

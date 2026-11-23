@@ -1,0 +1,69 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "title": "Messages Received / Accepted / Rejected",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT bucket_start AS time, messages_received, messages_accepted, messages_rejected, duplicates FROM ingestion_metrics ORDER BY bucket_start",
+          "format": "table",
+          "refId": "A"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    },
+    {
+      "title": "Quarantine Count",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT COUNT(*) AS value FROM message_quarantine",
+          "format": "table",
+          "refId": "B"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    },
+    {
+      "title": "Raw vs Validated Counts",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        {
+          "rawSql": "SELECT (SELECT COUNT(*) FROM sensor_readings_raw) AS raw_count, (SELECT COUNT(*) FROM sensor_readings_validated) AS validated_count",
+          "format": "table",
+          "refId": "C"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    },
+    {
+      "title": "Device Last Seen",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "rawSql": "SELECT device_id, available, last_seen, battery_level, lqi, last_sequence FROM device_status ORDER BY last_seen DESC NULLS LAST",
+          "format": "table",
+          "refId": "D"
+        }
+      ],
+      "datasource": { "type": "postgres", "uid": "coldchain-ts" }
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["coldchain", "reliability"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "Data Reliability",
+  "uid": "coldchain-reliability",
+  "version": 1
+}

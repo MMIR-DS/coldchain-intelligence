@@ -1,0 +1,6 @@
+ColdChain Intelligence — Correctness & Integrity Sprint
+Date: 2026-11-10
+- UPDATE integrity triggers (qty/unit/currency)
+- Alarm commit before excursion bridge
+- Exposure INCOMPLETE on bad reconstruct; exact numeric tests
+- 147 passed, 1 skipped

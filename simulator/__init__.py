@@ -1,0 +1,1 @@
+"""Multi-zone cold-storage sensor simulator with fault injection."""

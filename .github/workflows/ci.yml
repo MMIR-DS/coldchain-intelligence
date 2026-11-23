@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Shell script hygiene
+        run: |
+          bash -n scripts/*.sh
+          ! grep -nE '^EOF$|/home/workdir' scripts/*.sh || (echo 'Stray heredoc or workdir path in scripts' && exit 1)
+      - name: Run tests
+        run: python -m pytest tests/ -v --tb=short
+      - name: Local demo smoke
+        env:
+          COLDCHAIN_DATA: ${{ runner.temp }}/coldchain-ci-data
+        run: |
+          python scripts/run_demo.py --duration 60 --interval 2 --seed 42 --delay-on 8
+          python -c "import json, os; p=os.path.join(os.environ['COLDCHAIN_DATA'], 'demo_report.json'); r=json.load(open(p, encoding='utf-8')); assert r['identity_in_db'], 'demo identity missing from DB'; a=r['kpis']['alarm_performance']; assert a['true_positives'] == 3 and a['false_positives'] == 0 and a['false_negatives'] == 0, a"

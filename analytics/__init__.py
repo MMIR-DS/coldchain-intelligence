@@ -1,0 +1,1 @@
+"""Industrial analytics and KPI calculation layer."""
