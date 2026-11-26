@@ -88,6 +88,14 @@ class DispositionService:
                 except Exception:
                     # psycopg2 connections use PostgreSQL transaction locking below.
                     pass
+                is_postgres = hasattr(conn, "cursor") and hasattr(self.db, "_pg_sql")
+                pg_cursor = None
+                if is_postgres:
+                    pg_cursor = conn.cursor()
+                    pg_cursor.execute(
+                        "SELECT lot_id FROM product_lots WHERE lot_id=%s FOR UPDATE",
+                        (lot_id,),
+                    )
                 # Re-check stock under the write lock so concurrent disposals serialize
                 if zone_id:
                     stock = inv.reconstruct(lot_id, zone_id, as_of=ts)
@@ -112,18 +120,11 @@ class DispositionService:
                             f"disposition quantity {quantity} exceeds total available "
                             f"stock across zones"
                         )
-                is_postgres = hasattr(conn, "cursor") and hasattr(self.db, "_pg_sql")
                 placeholder = "%s" if is_postgres else "?"
                 ph = lambda n: ", ".join([placeholder] * n)
                 if is_postgres:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"""
-                            SELECT lot_id FROM product_lots
-                            WHERE lot_id=%s FOR UPDATE
-                            """,
-                            (lot_id,),
-                        )
+                    with pg_cursor:
+                        cur = pg_cursor
                         cur.execute(
                             f"""
                             INSERT INTO product_dispositions

@@ -167,12 +167,30 @@ class ExcursionCorrelationService:
 
             base_unit = self._base_unit_for_lot(lot_id)
             exposure_id = f"exp-{excursion_id}-{lot_id}"
+            exposure_end_s = ex["ended_at"] or end.isoformat().replace("+00:00", "Z")
+            existing = self.db.query(
+                "SELECT * FROM excursion_lot_exposures WHERE exposure_id=?",
+                (exposure_id,),
+            )
+            if existing:
+                old = dict(existing[0])
+                mismatched = (
+                    abs(float(old["quantity_exposed"]) - float(peak_qty)) > 1e-9
+                    or abs(float(old["quantity_time_hours"]) - float(total_qty_time)) > 1e-9
+                    or str(old["exposure_end"]) != str(exposure_end_s)
+                    or str(old["calc_version"]) != str(CALC_VERSION)
+                )
+                if mismatched:
+                    raise ValueError(
+                        f"exposure recalculation mismatch for {exposure_id}; "
+                        "stored result is preserved and must be corrected as a new version"
+                    )
             self.db.execute(
                 """
                 INSERT INTO excursion_lot_exposures
                 (exposure_id, excursion_id, lot_id, zone_id, quantity_exposed, unit,
-                 exposure_start, exposure_end, quantity_time_hours, calc_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 exposure_start, exposure_end, quantity_time_hours, calc_version, known_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (exposure_id) DO NOTHING
                 """,
                 (
@@ -183,19 +201,12 @@ class ExcursionCorrelationService:
                     peak_qty,
                     base_unit,
                     ex["started_at"],
-                    ex["ended_at"] or end.isoformat().replace("+00:00", "Z"),
+                    exposure_end_s,
                     total_qty_time,
                     CALC_VERSION,
+                    _norm_ts(known_at) if known_at else None,
                 ),
             )
-            if known_at:
-                try:
-                    self.db.execute(
-                        "UPDATE excursion_lot_exposures SET known_at=? WHERE exposure_id=?",
-                        (_norm_ts(known_at), exposure_id),
-                    )
-                except Exception:
-                    pass
 
             rule = self._product_rule_for_lot(lot_id, ex["started_at"])
             results.append(

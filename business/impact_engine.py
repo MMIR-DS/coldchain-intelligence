@@ -68,6 +68,15 @@ class BusinessImpactEngine:
             raise ValueError("cannot value negative inventory quantity")
         amount = mul_qty_cost(quantity, cost)
         impact_id = f"imp-expval-{excursion_id}-{lot_id}"
+        existing = self.db.query(
+            "SELECT amount_minor, assumptions_json FROM business_impact_records WHERE impact_id=?",
+            (impact_id,),
+        )
+        if existing and int(existing[0]["amount_minor"]) != int(amount):
+            raise ValueError(
+                f"exposure impact recalculation mismatch for {impact_id}; "
+                "stored result is preserved"
+            )
         self.db.execute(
             """
             INSERT INTO business_impact_records
@@ -133,12 +142,12 @@ class BusinessImpactEngine:
         }
 
     def record_actual_loss_from_disposition(
-        self, *, disposition_id: str, require_verification: bool = True
+        self, *, disposition_id: str
     ) -> Dict[str, Any]:
         """Actual loss only from dispose/write_off AND verified evidence when required.
 
         A disposition alone is operational evidence of a decision, not automatic
-        verified financial loss. Pass require_verification=False only for demos.
+        verified financial loss.
         """
         rows = self.db.query(
             "SELECT * FROM product_dispositions WHERE disposition_id = ?",
@@ -149,16 +158,15 @@ class BusinessImpactEngine:
         d = rows[0]
         if d["decision_type"] not in ("dispose", "write_off"):
             raise ValueError("actual loss only from dispose/write_off dispositions")
-        if require_verification:
-            ver = self.db.query(
-                "SELECT * FROM loss_verifications WHERE disposition_id = ?",
-                (disposition_id,),
+        ver = self.db.query(
+            "SELECT * FROM loss_verifications WHERE disposition_id = ?",
+            (disposition_id,),
+        )
+        if not ver:
+            raise ValueError(
+                "actual loss requires loss_verifications row "
+                "(inspection/finance confirmation); disposition alone is insufficient"
             )
-            if not ver:
-                raise ValueError(
-                    "actual loss requires loss_verifications row "
-                    "(inspection/finance confirmation); disposition alone is insufficient"
-                )
         lot = self.db.query(
             "SELECT product_id FROM product_lots WHERE lot_id = ?", (d["lot_id"],)
         )
@@ -186,7 +194,7 @@ class BusinessImpactEngine:
                     "disposition_id": disposition_id,
                     "decision_type": d["decision_type"],
                     "currency": self.base_currency,
-                    "verified": require_verification,
+                    "verified": True,
                 }),
                 disposition_id,
             ),
@@ -199,7 +207,7 @@ class BusinessImpactEngine:
             "currency": self.base_currency,
             "evidence_class": "OBSERVED",
             "model_version": MODEL_VERSION,
-            "verification_required": require_verification,
+            "verification_required": True,
         }
 
     def verify_disposition_loss(

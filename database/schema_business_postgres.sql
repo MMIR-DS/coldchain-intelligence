@@ -200,3 +200,53 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_impact_event
 CREATE UNIQUE INDEX IF NOT EXISTS uq_impact_disposition
     ON business_impact_records (disposition_id, impact_type)
     WHERE disposition_id IS NOT NULL;
+
+-- PostgreSQL append-only protections.
+CREATE OR REPLACE FUNCTION reject_business_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'business ledger row is append-only';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_inventory_movements_immutable ON inventory_movements;
+CREATE TRIGGER trg_inventory_movements_immutable
+BEFORE UPDATE OR DELETE ON inventory_movements
+FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+DROP TRIGGER IF EXISTS trg_dispositions_immutable ON product_dispositions;
+CREATE TRIGGER trg_dispositions_immutable
+BEFORE UPDATE OR DELETE ON product_dispositions
+FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+DROP TRIGGER IF EXISTS trg_impacts_immutable ON business_impact_records;
+CREATE TRIGGER trg_impacts_immutable
+BEFORE UPDATE OR DELETE ON business_impact_records
+FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+CREATE OR REPLACE FUNCTION validate_actual_loss()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.impact_type='ACTUAL_LOSS' AND (
+        NEW.disposition_id IS NULL
+        OR NEW.evidence_class='ESTIMATED'
+        OR NOT EXISTS (
+            SELECT 1 FROM loss_verifications v
+            WHERE v.disposition_id=NEW.disposition_id
+        )
+    ) THEN
+        RAISE EXCEPTION 'ACTUAL_LOSS requires an evidence verification';
+    END;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_actual_loss_verification ON business_impact_records;
+CREATE TRIGGER trg_actual_loss_verification
+BEFORE INSERT ON business_impact_records
+FOR EACH ROW EXECUTE FUNCTION validate_actual_loss();
+
+DROP TRIGGER IF EXISTS trg_cost_history_immutable ON product_cost_history;
+CREATE TRIGGER trg_cost_history_immutable
+BEFORE UPDATE OR DELETE ON product_cost_history
+FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();

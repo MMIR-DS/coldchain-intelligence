@@ -55,6 +55,9 @@ class PahoMqttClient:
         self._lock = threading.Lock()
         self._callback_failures = 0
         self._callback_failure_details: list[str] = []
+        self._consecutive_callback_failures = 0
+        self._reconnect_after_failures = 20
+        self._reconnects_triggered = 0
 
     def connect(self) -> None:
         host = self.config.mqtt_host
@@ -143,6 +146,7 @@ class PahoMqttClient:
                 except Exception:
                     with self._lock:
                         self._callback_failures += 1
+                        self._consecutive_callback_failures += 1
                         detail = f"{msg.topic}:{msg.mid}"
                         self._callback_failure_details.append(detail)
                         if len(self._callback_failure_details) > 100:
@@ -151,7 +155,20 @@ class PahoMqttClient:
                         "Subscriber error on %s; leaving QoS message unacknowledged",
                         msg.topic,
                     )
+                    if self._consecutive_callback_failures >= self._reconnect_after_failures:
+                        with self._lock:
+                            self._reconnects_triggered += 1
+                            self._consecutive_callback_failures = 0
+                        logger.error(
+                            "MQTT subscriber failure threshold reached; reconnecting"
+                        )
+                        try:
+                            self.client.reconnect()
+                        except Exception:
+                            logger.exception("MQTT watchdog reconnect failed")
                     return
+                with self._lock:
+                    self._consecutive_callback_failures = 0
 
         if not matched:
             logger.warning("Received MQTT message for unmatched topic %s", msg.topic)
@@ -186,7 +203,14 @@ class PahoMqttClient:
         with self._lock:
             failures = self._callback_failures
             details = list(self._callback_failure_details)
-        return {"callback_failures": failures, "recent_failures": details}
+            consecutive = self._consecutive_callback_failures
+            reconnects = self._reconnects_triggered
+        return {
+            "callback_failures": failures,
+            "consecutive_callback_failures": consecutive,
+            "reconnects_triggered": reconnects,
+            "recent_failures": details,
+        }
 
     def _on_publish(self, client, userdata, mid, reason_code=None, properties=None):
         with self._lock:

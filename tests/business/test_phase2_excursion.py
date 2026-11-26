@@ -102,10 +102,10 @@ def test_known_at_excludes_late_movement_from_exposure(tmp_path):
         ended_at="2026-11-05T10:00:00Z",
     )
     with_late = corr.correlate("exc-k", lot_ids=["LOT-001"])[0]
-    without = corr.correlate(
-        "exc-k", lot_ids=["LOT-001"], known_at="2026-11-05T11:00:00Z"
-    )[0]
-    assert without["quantity_exposed"] <= with_late["quantity_exposed"]
+    with pytest.raises(ValueError, match="mismatch"):
+        corr.correlate(
+            "exc-k", lot_ids=["LOT-001"], known_at="2026-11-05T11:00:00Z"
+        )
 
 
 def test_sweep_unique_exposure(tmp_path):

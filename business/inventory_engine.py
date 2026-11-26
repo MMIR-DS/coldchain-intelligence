@@ -105,9 +105,16 @@ class InventoryEngine:
             """
             SELECT * FROM inventory_movements
             WHERE lot_id = ?
-            ORDER BY occurred_at ASC, recorded_at ASC, movement_id ASC
             """,
             (lot_id,),
+        )
+        rows = sorted(
+            [dict(r) for r in rows],
+            key=lambda r: (
+                _parse_ts(r["occurred_at"]),
+                _parse_ts(r["recorded_at"]),
+                str(r["movement_id"]),
+            ),
         )
         unit = "kg"
         qty = 0.0

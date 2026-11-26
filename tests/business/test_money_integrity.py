@@ -37,8 +37,10 @@ def test_two_disposals_two_actual_loss_rows(tmp_path):
         lot_id="LOT-001", quantity=3, decision_type="dispose",
         excursion_id="exc-m", decided_at="2026-11-05T13:00:00Z",
     )
-    a1 = impact.record_actual_loss_from_disposition(disposition_id=d1["disposition_id"], require_verification=False)
-    a2 = impact.record_actual_loss_from_disposition(disposition_id=d2["disposition_id"], require_verification=False)
+    impact.verify_disposition_loss(disposition_id=d1["disposition_id"], verified_by="finance")
+    impact.verify_disposition_loss(disposition_id=d2["disposition_id"], verified_by="finance")
+    a1 = impact.record_actual_loss_from_disposition(disposition_id=d1["disposition_id"])
+    a2 = impact.record_actual_loss_from_disposition(disposition_id=d2["disposition_id"])
     assert a1["amount_minor"] == 500
     assert a2["amount_minor"] == 750
     rows = db.query(

@@ -61,7 +61,7 @@ def test_multizone_unique_not_understated(tmp_path):
     assert u["unique_physical_quantity"] >= 100.0
 
 
-def test_verified_kpi_excludes_unverified_actual(tmp_path):
+def test_actual_loss_requires_verification(tmp_path):
     db = _db(tmp_path, "vk")
     ExcursionCorrelationService(db).ensure_excursion(
         excursion_id="exc-v", zone_id="zone-1",
@@ -72,16 +72,15 @@ def test_verified_kpi_excludes_unverified_actual(tmp_path):
         excursion_id="exc-v", decided_at="2026-11-05T12:00:00Z", zone_id="zone-1",
     )
     impact = BusinessImpactEngine(db)
-    impact.record_actual_loss_from_disposition(
-        disposition_id=d["disposition_id"], require_verification=False
-    )
+    with pytest.raises(ValueError, match="verification"):
+        impact.record_actual_loss_from_disposition(disposition_id=d["disposition_id"])
     kpi = BusinessKPIService(db).product_impact_summary()
-    assert kpi["unverified_actual_loss_count"] >= 1
+    assert kpi["unverified_actual_loss_count"] == 0
     assert kpi["verified_actual_loss_count"] == 0
-    impact.verify_disposition_loss(
-        disposition_id=d["disposition_id"], verified_by="qa", method="inspection"
+    impact.verify_disposition_loss(disposition_id=d["disposition_id"], verified_by="finance")
+    impact.record_actual_loss_from_disposition(
+        disposition_id=d["disposition_id"]
     )
-    # re-record with verification still same impact row; KPI join counts verified
     kpi2 = BusinessKPIService(db).product_impact_summary()
     assert kpi2["verified_actual_loss_count"] >= 1
 

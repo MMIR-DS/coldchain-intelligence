@@ -78,5 +78,5 @@ def test_quarantine_still_not_actual_loss(tmp_path):
     )
     with pytest.raises(ValueError):
         BusinessImpactEngine(db).record_actual_loss_from_disposition(
-            disposition_id=q["disposition_id"], require_verification=False
+            disposition_id=q["disposition_id"]
         )

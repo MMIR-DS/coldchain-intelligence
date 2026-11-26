@@ -31,7 +31,7 @@ def test_quarantine_is_not_actual_loss(tmp_path):
     assert q["is_loss"] is False
     try:
         BusinessImpactEngine(db).record_actual_loss_from_disposition(
-            disposition_id=q["disposition_id"], require_verification=False
+            disposition_id=q["disposition_id"]
         )
         assert False, "quarantine must not create actual loss"
     except ValueError:
@@ -54,8 +54,12 @@ def test_dispose_creates_actual_loss(tmp_path):
         excursion_id="exc-x",
         decided_at="2026-11-05T12:00:00Z",
     )
-    actual = BusinessImpactEngine(db).record_actual_loss_from_disposition(
-        disposition_id=d["disposition_id"], require_verification=False
+    impact = BusinessImpactEngine(db)
+    impact.verify_disposition_loss(
+        disposition_id=d["disposition_id"], verified_by="finance"
+    )
+    actual = impact.record_actual_loss_from_disposition(
+        disposition_id=d["disposition_id"]
     )
     assert actual["evidence_class"] == "OBSERVED"
     assert actual["amount_minor"] == 2 * 250  # $2.50/kg * 2kg = 500 cents

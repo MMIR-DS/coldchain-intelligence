@@ -173,6 +173,11 @@ class PostgresDatabase:
                             available=TRUE, last_seen=%s, battery_level=%s, lqi=%s,
                             boot_epoch=%s, last_sequence=%s, updated_at=NOW()
                         WHERE device_id=%s
+                          AND (
+                            boot_epoch IS NULL
+                            OR boot_epoch < %s
+                            OR (boot_epoch=%s AND COALESCE(last_sequence,-1)<=%s)
+                          )
                         """,
                         (
                             env.event_timestamp,
@@ -181,6 +186,9 @@ class PostgresDatabase:
                             env.boot_epoch,
                             env.sequence_number,
                             env.device_id,
+                            env.boot_epoch,
+                            env.boot_epoch,
+                            env.sequence_number,
                         ),
                     )
                     return True
@@ -573,13 +581,21 @@ class PostgresDatabase:
                                 ELSE last_seen
                             END,
                             battery_level=%s, lqi=%s,
-                            boot_epoch=%s, last_sequence=%s, updated_at=NOW()
+                            boot_epoch=%s, last_sequence=%s,
+                            updated_at=NOW()
                         WHERE device_id=%s
+                          AND (
+                            boot_epoch IS NULL
+                            OR boot_epoch < %s
+                            OR (boot_epoch=%s AND COALESCE(last_sequence,-1)<=%s)
+                          )
                         """,
                         (
                             env.event_timestamp, env.event_timestamp,
                             env.battery_level, env.lqi,
-                            env.boot_epoch, env.sequence_number, env.device_id,
+                            env.boot_epoch, env.sequence_number,
+                            env.device_id,
+                            env.boot_epoch, env.boot_epoch, env.sequence_number,
                         ),
                     )
                     if env.quality_status.value != "INVALID":

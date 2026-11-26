@@ -280,9 +280,9 @@ class Database:
                         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                     WHERE device_id=?
                       AND (
-                        last_seen IS NULL
-                        OR last_seen < ?
-                        OR (last_seen = ? AND COALESCE(last_sequence, -1) <= ?)
+                        boot_epoch IS NULL
+                        OR boot_epoch < ?
+                        OR (boot_epoch=? AND COALESCE(last_sequence,-1)<=?)
                       )
                     """,
                     (
@@ -292,8 +292,8 @@ class Database:
                         env.boot_epoch,
                         env.sequence_number,
                         env.device_id,
-                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
-                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
+                        env.boot_epoch,
+                        env.boot_epoch,
                         env.sequence_number,
                     ),
                 )
@@ -835,6 +835,11 @@ class Database:
                         last_sequence=?,
                         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                     WHERE device_id=?
+                      AND (
+                        boot_epoch IS NULL
+                        OR boot_epoch < ?
+                        OR (boot_epoch=? AND COALESCE(last_sequence,-1)<=?)
+                      )
                     """,
                     (
                         env.event_timestamp.isoformat().replace("+00:00", "Z"),
@@ -844,6 +849,9 @@ class Database:
                         env.boot_epoch,
                         env.sequence_number,
                         env.device_id,
+                        env.boot_epoch,
+                        env.boot_epoch,
+                        env.sequence_number,
                     ),
                 )
                 if env.quality_status.value != "INVALID":
