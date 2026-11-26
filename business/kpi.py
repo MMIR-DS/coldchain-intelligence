@@ -71,6 +71,39 @@ class BusinessKPIService:
             """
         )
         by_type = [dict(r) for r in rows]
+        exposure_rows = [
+            r for r in by_type
+            if r.get("impact_type") == "EXPOSURE_VALUE"
+        ]
+        gross_exposure_minor = sum(int(r["total_minor"]) for r in exposure_rows)
+        lot_rows = self.db.query(
+            """
+            SELECT DISTINCT lot_id FROM business_impact_records
+            WHERE impact_type='EXPOSURE_VALUE' AND lot_id IS NOT NULL
+            """
+        )
+        exposure_intervals = self.db.query(
+            "SELECT exposure_end FROM excursion_lot_exposures"
+        )
+        if exposure_intervals:
+            as_of = max(str(r["exposure_end"]) for r in exposure_intervals)
+        else:
+            as_of = None
+        unique_exposure_minor = None
+        if as_of:
+            try:
+                from business.impact_engine import BusinessImpactEngine
+                impact = BusinessImpactEngine(self.db)
+                unique_exposure_minor = sum(
+                    int(
+                        impact.unique_lot_exposure_value(
+                            str(r["lot_id"]), as_of=as_of
+                        ).get("unique_exposure_value_minor") or 0
+                    )
+                    for r in lot_rows
+                )
+            except Exception:
+                unique_exposure_minor = None
         # Verified actual loss only (join loss_verifications)
         verified_actual = self.db.query(
             """
@@ -98,6 +131,9 @@ class BusinessKPIService:
         )
         return {
             "impact_by_type": by_type,
+            "gross_exposure_value_minor": gross_exposure_minor,
+            "unique_exposure_value_minor": unique_exposure_minor,
+            "exposure_valuation": "gross" if unique_exposure_minor is None else "gross_and_unique",
             "verified_actual_loss_minor": int(verified_actual[0]["total_minor"]),
             "verified_actual_loss_count": int(verified_actual[0]["n"]),
             "unverified_actual_loss_minor": int(unverified_actual[0]["total_minor"]),

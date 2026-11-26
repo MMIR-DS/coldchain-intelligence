@@ -74,16 +74,7 @@ class BusinessImpactEngine:
             (impact_id, excursion_id, lot_id, impact_type, amount_minor, currency,
              evidence_class, model_version, assumptions_json, cost_ref, exposure_ref)
             VALUES (?, ?, ?, 'EXPOSURE_VALUE', ?, ?, 'OBSERVED', ?, ?, ?, ?)
-            ON CONFLICT (impact_id) DO UPDATE SET
-                excursion_id=excluded.excursion_id,
-                lot_id=excluded.lot_id,
-                amount_minor=excluded.amount_minor,
-                currency=excluded.currency,
-                evidence_class=excluded.evidence_class,
-                model_version=excluded.model_version,
-                assumptions_json=excluded.assumptions_json,
-                cost_ref=excluded.cost_ref,
-                exposure_ref=excluded.exposure_ref
+            ON CONFLICT (impact_id) DO NOTHING
             """,
             (
                 impact_id,
@@ -119,14 +110,7 @@ class BusinessImpactEngine:
             (impact_id, excursion_id, lot_id, impact_type, amount_minor, currency,
              evidence_class, model_version, assumptions_json)
             VALUES (?, ?, ?, 'EXPECTED_LOSS', ?, ?, 'ESTIMATED', ?, ?)
-            ON CONFLICT (impact_id) DO UPDATE SET
-                excursion_id=excluded.excursion_id,
-                lot_id=excluded.lot_id,
-                amount_minor=excluded.amount_minor,
-                currency=excluded.currency,
-                evidence_class=excluded.evidence_class,
-                model_version=excluded.model_version,
-                assumptions_json=excluded.assumptions_json
+            ON CONFLICT (impact_id) DO NOTHING
             """,
             (
                 impact_id,
@@ -188,9 +172,7 @@ class BusinessImpactEngine:
             (impact_id, excursion_id, lot_id, disposition_id, impact_type, amount_minor, currency,
              evidence_class, model_version, assumptions_json, exposure_ref)
             VALUES (?, ?, ?, ?, 'ACTUAL_LOSS', ?, ?, 'OBSERVED', ?, ?, ?)
-            ON CONFLICT(impact_id) DO UPDATE SET
-                amount_minor=excluded.amount_minor,
-                assumptions_json=excluded.assumptions_json
+            ON CONFLICT(impact_id) DO NOTHING
             """,
             (
                 impact_id,
@@ -277,9 +259,7 @@ class BusinessImpactEngine:
             (impact_id, excursion_id, lot_id, impact_type, amount_minor, currency,
              evidence_class, model_version, assumptions_json)
             VALUES (?, ?, ?, 'AVOIDED_LOSS', ?, ?, 'COUNTERFACTUAL', ?, ?)
-            ON CONFLICT(impact_id) DO UPDATE SET
-                amount_minor=excluded.amount_minor,
-                assumptions_json=excluded.assumptions_json
+            ON CONFLICT(impact_id) DO NOTHING
             """,
             (
                 impact_id,
@@ -328,7 +308,7 @@ class BusinessImpactEngine:
         as_of_dt = _parse_ts(as_of)
         rows = self.db.query(
             """
-            SELECT exposure_start, exposure_end, quantity_exposed, zone_id, excursion_id
+            SELECT exposure_start, exposure_end, quantity_exposed, zone_id, excursion_id, known_at
             FROM excursion_lot_exposures
             WHERE lot_id = ?
             ORDER BY exposure_start
@@ -365,6 +345,12 @@ class BusinessImpactEngine:
 
         intervals = []
         for r in rows:
+            if known_at and r.get("known_at"):
+                try:
+                    if _parse_ts(r["known_at"]) > _parse_ts(known_at):
+                        continue
+                except Exception:
+                    continue
             if zone_id and r["zone_id"] != zone_id:
                 continue
             s = _parse_ts(r["exposure_start"])

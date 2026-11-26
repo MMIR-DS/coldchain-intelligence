@@ -45,7 +45,7 @@ class AlarmExcursionBridge:
                 stage        TEXT NOT NULL,
                 error_text   TEXT,
                 event_ts     TEXT,
-                created_at   TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
                 resolved     INTEGER NOT NULL DEFAULT 0
             )
             """
@@ -77,13 +77,13 @@ class AlarmExcursionBridge:
         )
 
     def on_alarm_activated(
-
         self,
         *,
         alarm_key: str,
         zone_id: str,
         event_ts: str,
         severity: str = "high",
+        pending_since: Optional[str] = None,
     ) -> str:
         condition = alarm_key.split(":")[-1] if ":" in alarm_key else alarm_key
         if condition not in TEMP_CONDITIONS:
@@ -101,13 +101,14 @@ class AlarmExcursionBridge:
             eid = rows[0]["excursion_id"]
         else:
             eid = f"exc-{uuid.uuid4().hex}"
+            started_at = pending_since or event_ts
             self.db.execute(
                 """
                 INSERT INTO excursion_events
                 (excursion_id, zone_id, started_at, ended_at, severity, source_alarm_key, status)
                 VALUES (?, ?, ?, NULL, ?, ?, 'open')
                 """,
-                (eid, zone_id, event_ts, severity, alarm_key),
+                (eid, zone_id, started_at, severity, alarm_key),
             )
         self.db.execute(
             """

@@ -279,6 +279,11 @@ class Database:
                         last_sequence=?,
                         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                     WHERE device_id=?
+                      AND (
+                        last_seen IS NULL
+                        OR last_seen < ?
+                        OR (last_seen = ? AND COALESCE(last_sequence, -1) <= ?)
+                      )
                     """,
                     (
                         env.event_timestamp.isoformat().replace("+00:00", "Z"),
@@ -287,6 +292,9 @@ class Database:
                         env.boot_epoch,
                         env.sequence_number,
                         env.device_id,
+                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
+                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
+                        env.sequence_number,
                     ),
                 )
                 return True
@@ -889,7 +897,7 @@ class Database:
                 try:
                     rows = conn.execute(
                         """
-                        SELECT msg_id, event_timestamp FROM sensor_readings_raw
+                        SELECT msg_id, event_timestamp, temperature FROM sensor_readings_raw
                         WHERE logical_identity=?
                         """,
                         (identity,),
@@ -898,8 +906,10 @@ class Database:
                         row = rows[0]
                         existing_msg = row["msg_id"] if "msg_id" in row.keys() else row[0]
                         existing_ts = row["event_timestamp"] if "event_timestamp" in row.keys() else row[1]
+                        existing_temp = row["temperature"] if "temperature" in row.keys() else row[2]
                         new_ts = env.event_timestamp.isoformat().replace("+00:00", "Z")
-                        if existing_msg != env.msg_id or str(existing_ts) != new_ts:
+                        temp_changed = existing_temp is not None and env.temperature != existing_temp
+                        if existing_msg != env.msg_id or str(existing_ts) != new_ts or temp_changed:
                             collision_payload = {
                                 "payload": json.dumps(env.to_dict())[:2000],
                                 "msg_id": env.msg_id,
@@ -1001,7 +1011,7 @@ class Database:
                         last_error=?,
                         updated_at=?,
                         status=CASE WHEN attempts+1 >= 12 THEN 'failed' ELSE 'pending' END
-                    WHERE logical_identity=?
+                    WHERE logical_identity=? AND status IN ('pending', 'claimed')
                     """,
                     (error[:500], now, logical_identity),
                 )

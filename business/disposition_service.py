@@ -79,13 +79,14 @@ class DispositionService:
             )
         unit = unit.lower()
 
-        # Stock plan is computed *inside* BEGIN IMMEDIATE (F-02 TOCTOU fix).
+        # Stock plan is computed inside a backend-specific write lock.
         moves = []
         try:
             with self.db.connection() as conn:
                 try:
                     conn.execute("BEGIN IMMEDIATE")
                 except Exception:
+                    # psycopg2 connections use PostgreSQL transaction locking below.
                     pass
                 # Re-check stock under the write lock so concurrent disposals serialize
                 if zone_id:
@@ -111,49 +112,65 @@ class DispositionService:
                             f"disposition quantity {quantity} exceeds total available "
                             f"stock across zones"
                         )
-                conn.execute(
-                    """
-                    INSERT INTO product_dispositions
-                    (disposition_id, lot_id, excursion_id, quantity, unit, decision_type,
-                     decided_at, evidence_class, notes, actor)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        did,
-                        lot_id,
-                        excursion_id,
-                        float(quantity),
-                        unit,
-                        dtype,
-                        ts,
-                        evidence_class,
-                        notes,
-                        actor,
-                    ),
-                )
+                is_postgres = hasattr(conn, "cursor") and hasattr(self.db, "_pg_sql")
+                placeholder = "%s" if is_postgres else "?"
+                ph = lambda n: ", ".join([placeholder] * n)
+                if is_postgres:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            f"""
+                            SELECT lot_id FROM product_lots
+                            WHERE lot_id=%s FOR UPDATE
+                            """,
+                            (lot_id,),
+                        )
+                        cur.execute(
+                            f"""
+                            INSERT INTO product_dispositions
+                            (disposition_id, lot_id, excursion_id, quantity, unit, decision_type,
+                             decided_at, evidence_class, notes, actor)
+                            VALUES ({ph(10)})
+                            """,
+                            (
+                                did, lot_id, excursion_id, float(quantity), unit, dtype,
+                                ts, evidence_class, notes, actor,
+                            ),
+                        )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO product_dispositions
+                        (disposition_id, lot_id, excursion_id, quantity, unit, decision_type,
+                         decided_at, evidence_class, notes, actor)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            did, lot_id, excursion_id, float(quantity), unit, dtype,
+                            ts, evidence_class, notes, actor,
+                        ),
+                    )
                 if dtype in ("dispose", "write_off"):
                     for zid, qty in zones_plan:
                         mid = f"wo-{did}-{zid}"
                         rec_now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                        conn.execute(
-                            """
+                        params = (
+                            mid, lot_id, qty, unit, zid, ts, rec_now,
+                            f"disp-{did}-{zid}", f"auto write-off disposition {did}",
+                        )
+                        movement_sql = """
                             INSERT INTO inventory_movements
                             (movement_id, lot_id, movement_type, quantity, unit, from_zone_id, to_zone_id,
                              occurred_at, recorded_at, external_ref, notes)
                             VALUES (?, ?, 'WRITE_OFF', ?, ?, ?, NULL, ?, ?, ?, ?)
-                            """,
-                            (
-                                mid,
-                                lot_id,
-                                qty,
-                                unit,
-                                zid,
-                                ts,
-                                rec_now,
-                                f"disp-{did}-{zid}",
-                                f"auto write-off disposition {did}",
-                            ),
-                        )
+                            """
+                        if is_postgres:
+                            with conn.cursor() as cur:
+                                cur.execute(
+                                    self.db._pg_sql(movement_sql),
+                                    params,
+                                )
+                        else:
+                            conn.execute(movement_sql, params)
                         moves.append(mid)
         except Exception:
             raise

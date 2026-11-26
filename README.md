@@ -52,7 +52,7 @@ Demo prints:
 
 ```bash
 cp .env.example .env
-# REQUIRED: change POSTGRES_PASSWORD, GRAFANA_PASSWORD, N8N_PASSWORD
+# REQUIRED: change POSTGRES_PASSWORD and GRAFANA_PASSWORD
 # Stack ports bind to 127.0.0.1 only; still do not expose beyond localhost.
 # Set POSTGRES_PASSWORD and leave:
 #   USE_INPROCESS_BUS=false
@@ -68,7 +68,7 @@ docker compose run --rm simulator
 | Mosquitto  | 1883  | MQTT broker                   |
 | TimescaleDB| 5432  | Time-series database          |
 | Grafana    | 3000  | Dashboards (admin / .env)     |
-| n8n        | 5678  | Workflows (admin / .env)      |
+| n8n        | 5678  | Workflows (create owner account on first visit) |
 | Mailpit    | 8025  | Local email UI (SMTP 1025)    |
 
 **Rules**

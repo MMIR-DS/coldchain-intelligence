@@ -24,7 +24,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "UPDATE notification_outbox SET status = 'claimed', claimed_by = 'n8n', claimed_at = NOW() WHERE id IN (SELECT id FROM notification_outbox WHERE (status = 'pending' OR (status = 'claimed' AND claimed_at < NOW() - INTERVAL '5 minutes')) AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 10) RETURNING id, notification_id, payload_json, retry_count;"
+        "query": "UPDATE notification_outbox SET status='claimed', claimed_by='n8n', claimed_at=NOW() WHERE id IN (SELECT id FROM notification_outbox WHERE (status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())) OR (status='claimed' AND claimed_at IS NOT NULL AND claimed_at<=NOW()-INTERVAL '15 minutes') ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 10) RETURNING id, notification_id, payload_json, retry_count;"
       },
       "id": "claim-outbox",
       "name": "Claim Pending Notifications",
@@ -42,7 +42,8 @@
           "number": [
             {
               "value1": "={{ $json.id }}",
-              "operation": "exists"
+              "operation": "larger",
+              "value2": 0
             }
           ]
         }
@@ -82,7 +83,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "UPDATE notification_outbox SET status='sent', processed_at=NOW() WHERE id={{ $json.id }};"
+        "query": "UPDATE notification_outbox SET status='sent', processed_at=NOW(), claimed_by=NULL, claimed_at=NULL WHERE id={{ $('Claim Pending Notifications').item.json.id }} AND status='claimed';"
       },
       "id": "mark-sent",
       "name": "Mark Sent",
@@ -96,7 +97,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "UPDATE notification_outbox SET status=CASE WHEN retry_count+1 >= max_retries THEN 'failed' ELSE 'pending' END, retry_count=retry_count+1, failure_reason='send_failed', claimed_by=NULL, claimed_at=NULL, next_attempt_at=CASE WHEN retry_count+1 >= max_retries THEN NULL ELSE NOW() + INTERVAL '1 minute' END WHERE id={{ $json.id }};"
+        "query": "UPDATE notification_outbox SET status=CASE WHEN retry_count+1 >= max_retries THEN 'failed' ELSE 'pending' END, retry_count=retry_count+1, failure_reason='send_failed', claimed_by=NULL, claimed_at=NULL, next_attempt_at=CASE WHEN retry_count+1 >= max_retries THEN NULL ELSE NOW() + INTERVAL '1 minute' END WHERE id={{ $('Claim Pending Notifications').item.json.id }} AND status='claimed';"
       },
       "id": "mark-retry",
       "name": "Schedule Retry",

@@ -23,9 +23,9 @@ import argparse
 import json
 import os
 import sys
-import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -91,7 +91,7 @@ def main() -> int:
 
     reset_bus()
     reset_clock()
-    clock = VirtualClock(datetime(2026, 11, 5, 10, 0, 0, tzinfo=timezone.utc))
+    clock = VirtualClock(datetime.now(timezone.utc))
     set_clock(clock)
 
     # Only wipe SQLite files in local mode
@@ -184,7 +184,7 @@ def main() -> int:
         },
     ], key=lambda s: s["at_s"])
 
-    simulator.scenario_id = f"sim-{int(time.time())}"
+    simulator.scenario_id = f"sim-{uuid4().hex}"
     all_msgs = []
     elapsed = 0.0
     next_script_idx = 0

@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS excursion_lot_exposures (
     exposure_end        TIMESTAMPTZ NOT NULL,
     quantity_time_hours DOUBLE PRECISION NOT NULL DEFAULT 0,
     calc_version        TEXT NOT NULL DEFAULT '1.0',
+    known_at TIMESTAMPTZ,
     UNIQUE(excursion_id, lot_id, exposure_start)
 );
 

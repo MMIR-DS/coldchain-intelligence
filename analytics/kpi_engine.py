@@ -21,7 +21,7 @@ Semantics (Cold Storage Supervisor persona):
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from shared.config import AppConfig, CONFIG
@@ -429,21 +429,67 @@ class KPIEngine:
     # ------------------------------------------------------------------
 
     def alarm_detection_metrics(self) -> Dict[str, Any]:
-        gt = self.db.query(
-            "SELECT * FROM ground_truth_events WHERE expected_alarm_condition IS NOT NULL"
+        latest_scenario = self.db.query(
+            """
+            SELECT scenario_id
+            FROM ground_truth_events
+            WHERE expected_alarm_condition IS NOT NULL
+            GROUP BY scenario_id
+            ORDER BY MAX(start_time) DESC, MAX(id) DESC
+            LIMIT 1
+            """
         )
-        alarms = self.db.query(
-            "SELECT * FROM alarm_events WHERE event_type = 'activated'"
-        )
-
-        if not gt:
+        if not latest_scenario:
             return {
                 "precision": None,
                 "recall": None,
                 "false_discovery_rate": None,
                 "mean_detection_latency_s": None,
+                "ground_truth_count": 0,
+                "alarm_activation_count": 0,
+                "scenario_id": None,
                 "note": "No ground-truth events available",
             }
+
+        scenario_id = latest_scenario[0]["scenario_id"]
+        gt = self.db.query(
+            """
+            SELECT * FROM ground_truth_events
+            WHERE scenario_id = ? AND expected_alarm_condition IS NOT NULL
+            ORDER BY start_time, id
+            """,
+            (scenario_id,),
+        )
+        gt_windows = []
+        for event in gt:
+            start = _parse_ts(event["start_time"])
+            end = (
+                _parse_ts(event["end_time"])
+                if event["end_time"]
+                else start
+                + timedelta(
+                    seconds=(
+                        event["expected_abnormal_interval_s"]
+                        if event["expected_abnormal_interval_s"] is not None
+                        else 60
+                    )
+                )
+            )
+            gt_windows.append((start, end))
+
+        window_start = min(start for start, _ in gt_windows)
+        window_end = max(end for _, end in gt_windows) + timedelta(seconds=120)
+        alarms = [
+            alarm
+            for alarm in self.db.query(
+                """
+                SELECT * FROM alarm_events
+                WHERE event_type = 'activated'
+                ORDER BY event_timestamp, id
+                """
+            )
+            if window_start <= _parse_ts(alarm["event_timestamp"]) <= window_end
+        ]
 
         true_positives = 0
         latencies: List[float] = []
@@ -456,7 +502,14 @@ class KPIEngine:
             g_end = (
                 _parse_ts(g["end_time"])
                 if g["end_time"]
-                else g_start + timedelta(seconds=g["expected_abnormal_interval_s"] or 60)
+                else g_start
+                + timedelta(
+                    seconds=(
+                        g["expected_abnormal_interval_s"]
+                        if g["expected_abnormal_interval_s"] is not None
+                        else 60
+                    )
+                )
             )
             cond = g["expected_alarm_condition"]
             for a in alarms:
@@ -500,6 +553,7 @@ class KPIEngine:
             "mean_detection_latency_s": round(mean_latency, 1) if mean_latency is not None else None,
             "ground_truth_count": len(gt),
             "alarm_activation_count": len(alarms),
+            "scenario_id": scenario_id,
         }
 
     def compute_all(self, window_hours: float = 24.0) -> Dict[str, Any]:

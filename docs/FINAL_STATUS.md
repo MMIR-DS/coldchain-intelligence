@@ -5,7 +5,7 @@
 
 ## Verified locally (Python + SQLite + in-process bus)
 
-- Automated tests: run `python -m pytest tests/ -q` (expect see VERSION.txt passed, 1 skipped without Docker)
+- Automated tests: run `python -m pytest tests/ -q` (authoritative current count: VERSION.txt)
 - Demo: identity proof in DB; consumer retry + local spool; alarm outbox
 - Single-transaction `persist_accepted_reading` is the production write path
 

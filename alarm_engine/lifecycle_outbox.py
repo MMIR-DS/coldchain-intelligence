@@ -146,11 +146,21 @@ class LifecycleOutboxProcessor:
         try:
             et = row["event_type"]
             if et == "activated":
+                pending_since = None
+                state = self.db.query(
+                    "SELECT pending_since FROM alarm_state WHERE alarm_key=?",
+                    (row["alarm_key"],),
+                )
+                if state:
+                    ps = state[0]["pending_since"] if "pending_since" in state[0].keys() else None
+                    if ps:
+                        pending_since = str(ps)
                 self.bridge.on_alarm_activated(
                     alarm_key=row["alarm_key"],
                     zone_id=row["zone_id"],
                     event_ts=row["occurred_at"],
                     severity=row.get("severity") or "high",
+                    pending_since=pending_since,
                 )
             elif et == "cleared":
                 self.bridge.on_alarm_cleared(

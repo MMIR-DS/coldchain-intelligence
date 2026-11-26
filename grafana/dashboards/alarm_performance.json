@@ -49,7 +49,7 @@
   "schemaVersion": 39,
   "tags": ["coldchain", "alarms"],
   "templating": { "list": [] },
-  "time": { "from": "now-6h", "to": "now" },
+  "time": { "from": "now-30d", "to": "now" },
   "title": "Alarm Performance",
   "uid": "coldchain-alarms",
   "version": 1

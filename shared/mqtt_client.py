@@ -53,6 +53,8 @@ class PahoMqttClient:
         self._connected = threading.Event()
         self._pubacks: dict[int, threading.Event] = {}
         self._lock = threading.Lock()
+        self._callback_failures = 0
+        self._callback_failure_details: list[str] = []
 
     def connect(self) -> None:
         host = self.config.mqtt_host
@@ -132,16 +134,27 @@ class PahoMqttClient:
         self._connected.clear()
 
     def _on_message(self, client, userdata, msg):
+        matched = False
         for topic_filter, cb in self._subscribers:
-            if topic_filter == msg.topic or topic_filter.endswith("#") or topic_filter.endswith("+"):
+            if self._topic_matches(topic_filter, msg.topic):
+                matched = True
                 try:
                     cb(msg.topic, msg.payload)
                 except Exception:
+                    with self._lock:
+                        self._callback_failures += 1
+                        detail = f"{msg.topic}:{msg.mid}"
+                        self._callback_failure_details.append(detail)
+                        if len(self._callback_failure_details) > 100:
+                            self._callback_failure_details.pop(0)
                     logger.exception(
                         "Subscriber error on %s; leaving QoS message unacknowledged",
                         msg.topic,
                     )
                     return
+
+        if not matched:
+            logger.warning("Received MQTT message for unmatched topic %s", msg.topic)
 
         if msg.qos >= 1:
             rc = client.ack(msg.mid, msg.qos)
@@ -152,6 +165,28 @@ class PahoMqttClient:
                     msg.topic,
                     rc,
                 )
+
+    @staticmethod
+    def _topic_matches(topic_filter: str, topic: str) -> bool:
+        """Minimal MQTT wildcard matcher for + and #."""
+        if topic_filter == topic:
+            return True
+        filter_parts = topic_filter.split("/")
+        topic_parts = topic.split("/")
+        for i, part in enumerate(filter_parts):
+            if part == "#":
+                return i == len(filter_parts) - 1
+            if i >= len(topic_parts):
+                return False
+            if part != "+" and part != topic_parts[i]:
+                return False
+        return len(filter_parts) == len(topic_parts)
+
+    def callback_health(self) -> dict:
+        with self._lock:
+            failures = self._callback_failures
+            details = list(self._callback_failure_details)
+        return {"callback_failures": failures, "recent_failures": details}
 
     def _on_publish(self, client, userdata, mid, reason_code=None, properties=None):
         with self._lock:

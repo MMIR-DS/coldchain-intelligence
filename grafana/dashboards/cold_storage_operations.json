@@ -47,7 +47,7 @@
   "schemaVersion": 39,
   "tags": ["coldchain", "operations"],
   "templating": { "list": [] },
-  "time": { "from": "now-6h", "to": "now" },
+  "time": { "from": "now-30d", "to": "now" },
   "title": "Cold Storage Operations",
   "uid": "coldchain-ops",
   "version": 1

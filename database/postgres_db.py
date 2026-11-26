@@ -232,7 +232,18 @@ class PostgresDatabase:
                     (msg_id, logical_identity, reason, payload, rule_id),
                 )
 
-    def record_quality_event(self, **kwargs: Any) -> None:
+    def record_quality_event(
+        self,
+        device_id: str,
+        zone_id: str,
+        event_timestamp: str,
+        rule_id: str,
+        severity: str,
+        reason_code: str,
+        observed_value: Optional[float] = None,
+        expected_condition: Optional[str] = None,
+        logical_identity: Optional[str] = None,
+    ) -> None:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -244,10 +255,15 @@ class PostgresDatabase:
                             %(observed_value)s,%(expected_condition)s,%(reason_code)s,%(logical_identity)s)
                     """,
                     {
-                        "observed_value": None,
-                        "expected_condition": None,
-                        "logical_identity": None,
-                        **kwargs,
+                        "device_id": device_id,
+                        "zone_id": zone_id,
+                        "event_timestamp": event_timestamp,
+                        "rule_id": rule_id,
+                        "severity": severity,
+                        "reason_code": reason_code,
+                        "observed_value": observed_value,
+                        "expected_condition": expected_condition,
+                        "logical_identity": logical_identity,
                     },
                 )
 
@@ -602,7 +618,7 @@ class PostgresDatabase:
                             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
                                 cur2.execute(
                                     """
-                                    SELECT msg_id, event_timestamp FROM sensor_readings_raw
+                                    SELECT msg_id, event_timestamp, temperature FROM sensor_readings_raw
                                     WHERE logical_identity=%s LIMIT 1
                                     """,
                                     (identity,),
@@ -611,7 +627,13 @@ class PostgresDatabase:
                                 if row is not None:
                                     existing_msg = row["msg_id"]
                                     existing_ts = row["event_timestamp"]
-                                    if existing_msg != env.msg_id or existing_ts != env.event_timestamp:
+                                    existing_temp = row["temperature"]
+                                    temp_changed = (
+                                        existing_temp is not None
+                                        and env.temperature is not None
+                                        and float(existing_temp) != float(env.temperature)
+                                    )
+                                    if existing_msg != env.msg_id or existing_ts != env.event_timestamp or temp_changed:
                                         self.quarantine(
                                             reason="identity_collision",
                                             payload=json.dumps(env.to_dict())[:2000],
@@ -744,6 +766,7 @@ class PostgresDatabase:
                         UPDATE alarm_eval_outbox
                         SET status='done', updated_at=NOW(), last_error=NULL
                         WHERE logical_identity=%s
+                          AND status IN ('pending','claimed')
                         """,
                         (logical_identity,),
                     )
@@ -756,6 +779,7 @@ class PostgresDatabase:
                             updated_at=NOW(),
                             status=CASE WHEN attempts+1 >= 12 THEN 'failed' ELSE 'pending' END
                         WHERE logical_identity=%s
+                          AND status IN ('pending','claimed')
                         """,
                         (error[:500], logical_identity),
                     )

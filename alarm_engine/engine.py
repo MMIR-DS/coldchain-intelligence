@@ -298,6 +298,20 @@ class AlarmEngine:
                 event_ts,
                 last_evt,
             )
+            try:
+                self.db.record_quality_event(
+                    device_id=device_id,
+                    zone_id=zone_id,
+                    event_timestamp=event_ts.isoformat().replace("+00:00", "Z"),
+                    rule_id="late_reading_ignored",
+                    severity="medium",
+                    reason_code="event_time_before_alarm_watermark",
+                    observed_value=value,
+                    expected_condition=condition,
+                    logical_identity=None,
+                )
+            except Exception:
+                logger.exception("Could not persist late-reading quality event")
             return changes
 
         # F-001: never advance watermark from implausible future timestamps
@@ -399,7 +413,7 @@ class AlarmEngine:
                         severity=severity,
                         event_timestamp=act_ts,
                         activated_at=act_ts,
-                        pending_since=None,
+                        pending_since=started.isoformat().replace("+00:00", "Z"),
                         last_event_ts=act_ts,
                         notification_id=nid,
                         notification_payload=payload,

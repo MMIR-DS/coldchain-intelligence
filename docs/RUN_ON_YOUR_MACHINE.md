@@ -33,7 +33,7 @@ pip install -r requirements.txt
 bash scripts/verify_local.sh
 ```
 
-**خروجی مورد انتظار:** `23 passed` و Demo با `Identity in DB: True`.
+**خروجی مورد انتظار:** `149 passed` و Demo با `Identity in DB: True`.
 
 ---
 

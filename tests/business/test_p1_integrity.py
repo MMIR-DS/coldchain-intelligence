@@ -110,5 +110,5 @@ def test_norm_ts_used_on_write(tmp_path):
         external_ref="n1",
     )
     rows = db.query("SELECT occurred_at FROM inventory_movements WHERE movement_id='mv-n'")
-    # fixed-width second resolution Z
-    assert rows[0]["occurred_at"] == "2026-11-05T08:00:00Z"
+    # UTC normalization preserves subsecond ordering precision.
+    assert rows[0]["occurred_at"] == "2026-11-05T08:00:00.500000Z"

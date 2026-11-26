@@ -33,9 +33,13 @@ def _parse_ts(value: Any) -> datetime:
 
 
 def _norm_ts(value: Any) -> str:
-    """Fixed-width UTC for lexicographic == chronological ordering."""
+    """UTC ISO timestamp, preserving microseconds."""
     dt = _parse_ts(value)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dt = dt.astimezone(timezone.utc)
+    text = dt.strftime("%Y-%m-%dT%H:%M:%S")
+    if dt.microsecond:
+        text += f".{dt.microsecond:06d}"
+    return text + "Z"
 
 
 @dataclass

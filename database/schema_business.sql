@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS excursion_lot_exposures (
     exposure_end        TEXT NOT NULL,
     quantity_time_hours REAL NOT NULL DEFAULT 0,  -- qty * hours
     calc_version        TEXT NOT NULL DEFAULT '1.0',
+    known_at            TEXT,
     UNIQUE(excursion_id, lot_id, exposure_start)
 );
 

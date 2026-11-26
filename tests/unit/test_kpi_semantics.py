@@ -199,6 +199,20 @@ def test_alarm_metrics_match_each_alarm_and_ground_truth_once(kpi_env):
 
     db.insert_ground_truth([
         {
+            "scenario_id": "older-run",
+            "device_id": "zone1-sensor-a",
+            "zone_id": "zone-1",
+            "fault_type": "excursion_high",
+            "start_time": (t0 - timedelta(days=1)).isoformat(),
+            "end_time": (t0 - timedelta(days=1) + timedelta(seconds=60)).isoformat(),
+            "expected_abnormal_interval_s": 60,
+            "expected_alarm_condition": "high_temperature",
+            "severity": "high",
+            "notes": "",
+        },
+    ])
+    db.insert_ground_truth([
+        {
             "scenario_id": "gt-1",
             "device_id": "zone1-sensor-a",
             "zone_id": "zone-1",
@@ -232,11 +246,25 @@ def test_alarm_metrics_match_each_alarm_and_ground_truth_once(kpi_env):
         value=-10.0,
         threshold_version=1,
         severity="high",
+        event_timestamp=(t0 - timedelta(days=1)).isoformat(),
+    )
+    db.insert_alarm_event(
+        "zone1-sensor-a:high_temperature",
+        "zone1-sensor-a",
+        "zone-1",
+        "high_temperature",
+        "activated",
+        value=-10.0,
+        threshold_version=1,
+        severity="high",
         event_timestamp=t0.isoformat(),
     )
 
     metrics = engine.alarm_detection_metrics()
     assert metrics["true_positives"] == 1
     assert metrics["false_positives"] == 0
-    assert metrics["false_negatives"] == 1
+    assert metrics["false_negatives"] == 0
     assert metrics["precision"] == 1.0
+    assert metrics["recall"] == 1.0
+    assert metrics["ground_truth_count"] == 1
+    assert metrics["scenario_id"] == "gt-2"

@@ -62,7 +62,7 @@
   "schemaVersion": 39,
   "tags": ["coldchain", "reliability"],
   "templating": { "list": [] },
-  "time": { "from": "now-6h", "to": "now" },
+  "time": { "from": "now-30d", "to": "now" },
   "title": "Data Reliability",
   "uid": "coldchain-reliability",
   "version": 1

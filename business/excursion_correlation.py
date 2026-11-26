@@ -173,16 +173,7 @@ class ExcursionCorrelationService:
                 (exposure_id, excursion_id, lot_id, zone_id, quantity_exposed, unit,
                  exposure_start, exposure_end, quantity_time_hours, calc_version)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (exposure_id) DO UPDATE SET
-                    excursion_id=excluded.excursion_id,
-                    lot_id=excluded.lot_id,
-                    zone_id=excluded.zone_id,
-                    quantity_exposed=excluded.quantity_exposed,
-                    unit=excluded.unit,
-                    exposure_start=excluded.exposure_start,
-                    exposure_end=excluded.exposure_end,
-                    quantity_time_hours=excluded.quantity_time_hours,
-                    calc_version=excluded.calc_version
+                ON CONFLICT (exposure_id) DO NOTHING
                 """,
                 (
                     exposure_id,
