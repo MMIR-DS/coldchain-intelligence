@@ -6,8 +6,17 @@ import os
 import sys
 
 DEFAULTS = {
-    "POSTGRES_PASSWORD": {"coldchain_dev", "coldchain_dev_change_me", ""},
-    "GRAFANA_PASSWORD": {"admin", ""},
+    "POSTGRES_PASSWORD": {
+        "coldchain_dev",
+        "coldchain_dev_change_me",
+        "replace_with_a_unique_postgres_password",
+        "",
+    },
+    "GRAFANA_PASSWORD": {
+        "admin",
+        "replace_with_a_unique_grafana_password",
+        "",
+    },
     "N8N_PASSWORD": {"admin", ""},
 }
 

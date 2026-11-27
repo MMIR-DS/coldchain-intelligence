@@ -80,6 +80,8 @@ def test_currency_usd_only(tmp_path):
     assert impact.base_currency == "USD"
     with pytest.raises(ValueError):
         BusinessImpactEngine(db, base_currency="EUR")
+    with pytest.raises(ValueError, match="fixed to USD"):
+        DispositionService(db, base_currency="EUR")
 
 
 def test_energy_currency_conflict(tmp_path):

@@ -1,8 +1,10 @@
 ColdChain Intelligence — Correctness & Integrity Sprint
-Date: 2026-11-25
-- UPDATE integrity triggers (qty/unit/currency)
-- Alarm commit before excursion bridge
-- Exposure INCOMPLETE on bad reconstruct; exact numeric tests
-- 149 passed
+Date: 2026-11-27
+- Lifecycle lease ownership is fenced through transactional bridge effects
+- Alarm-to-excursion correlation uses event time and rejects ambiguity
+- USD-only disposition policy enforced
+- Compose requires explicit PostgreSQL and Grafana passwords
+- Docker TimescaleDB + Mosquitto smoke: 135 raw readings, 135 alarm evaluations, 2 lifecycle events processed
+- 155 passed
 - Demo timestamps use current UTC; alarm KPIs are scoped to the latest scenario
 - Grafana dashboards default to a 30-day window

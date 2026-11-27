@@ -22,8 +22,8 @@ class DispositionService:
     def __init__(self, db: Any, *, base_currency: str = "USD") -> None:
         self.db = db
         self.base_currency = base_currency.upper()
-        if self.base_currency not in ("EUR", "USD"):
-            raise ValueError("base_currency must be EUR or USD")
+        if self.base_currency != "USD":
+            raise ValueError("project currency is fixed to USD")
 
     def zones_with_stock(self, lot_id: str, as_of: str) -> List[Dict[str, Any]]:
         inv = InventoryEngine(self.db)

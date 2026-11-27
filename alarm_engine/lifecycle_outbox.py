@@ -13,6 +13,32 @@ MAX_ATTEMPTS = 12
 DEFAULT_LEASE_S = 60
 
 
+class _ConnectionDatabase:
+    """Route bridge queries through the lifecycle transaction connection."""
+
+    def __init__(self, db: Any, conn: Any) -> None:
+        self.db = db
+        self.conn = conn
+
+    def execute(self, sql: str, params: tuple = ()) -> Any:
+        if hasattr(self.db, "_pg_sql"):
+            with self.conn.cursor() as cursor:
+                cursor.execute(self.db._pg_sql(sql), params)
+                return cursor.rowcount
+        return self.conn.execute(sql, params).rowcount
+
+    def query(self, sql: str, params: tuple = ()) -> list[Any]:
+        if hasattr(self.db, "_pg_sql"):
+            import psycopg2.extras
+
+            with self.conn.cursor(
+                cursor_factory=psycopg2.extras.RealDictCursor
+            ) as cursor:
+                cursor.execute(self.db._pg_sql(sql), params)
+                return cursor.fetchall()
+        return self.conn.execute(sql, params).fetchall()
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -91,24 +117,32 @@ class LifecycleOutboxProcessor:
         cutoff = _iso(self.now_fn() - timedelta(seconds=self.lease_seconds))
         rows = self.db.query(
             """
-            SELECT event_id FROM alarm_lifecycle_outbox
+            SELECT event_id, claim_token FROM alarm_lifecycle_outbox
             WHERE status='PROCESSING' AND claimed_at IS NOT NULL AND claimed_at <= ?
             """,
             (cutoff,),
         )
         n = 0
         for r in rows:
-            self.db.execute(
-                """
-                UPDATE alarm_lifecycle_outbox
-                SET status='RETRYABLE_FAILED',
-                    last_error=COALESCE(last_error, '') || ' | lease_expired',
-                    next_retry_at=?
-                WHERE event_id=? AND status='PROCESSING'
-                """,
-                (_iso(self.now_fn()), r["event_id"]),
-            )
-            n += 1
+            with self.db.connection() as conn:
+                tx_db = _ConnectionDatabase(self.db, conn)
+                token_filter = "claim_token IS NULL" if r["claim_token"] is None else "claim_token=?"
+                params = [_iso(self.now_fn()), r["event_id"], cutoff]
+                if r["claim_token"] is not None:
+                    params.append(r["claim_token"])
+                count = tx_db.execute(
+                    f"""
+                    UPDATE alarm_lifecycle_outbox
+                    SET status='RETRYABLE_FAILED',
+                        last_error=COALESCE(last_error, '') || ' | lease_expired',
+                        claim_token=NULL,
+                        next_retry_at=?
+                    WHERE event_id=? AND status='PROCESSING'
+                      AND claimed_at IS NOT NULL AND claimed_at <= ?
+                      AND {token_filter}
+                    """, tuple(params),
+                )
+                n += max(count, 0)
         if n:
             logger.warning("Recovered %d expired PROCESSING lifecycle claims", n)
         return n
@@ -125,75 +159,89 @@ class LifecycleOutboxProcessor:
             SET status='PROCESSING',
                 claimed_at=?,
                 attempt_count=attempt_count+1,
-                last_error=?
+                claim_token=?,
+                last_error=NULL
             WHERE event_id=?
               AND (
                 status IN ('PENDING', 'RETRYABLE_FAILED')
                 OR (status='PROCESSING' AND claimed_at IS NOT NULL AND claimed_at <= ?)
               )
             """,
-            (now, f"claim:{claim_token}", eid, cutoff),
+            (now, claim_token, eid, cutoff),
         )
         claimed = self.db.query(
             """
             SELECT * FROM alarm_lifecycle_outbox
-            WHERE event_id=? AND status='PROCESSING' AND last_error=?
+            WHERE event_id=? AND status='PROCESSING' AND claim_token=?
             """,
-            (eid, f"claim:{claim_token}"),
+            (eid, claim_token),
         )
         if not claimed:
             return False
         try:
-            et = row["event_type"]
-            if et == "activated":
-                pending_since = None
-                state = self.db.query(
-                    "SELECT pending_since FROM alarm_state WHERE alarm_key=?",
-                    (row["alarm_key"],),
+            row = dict(claimed[0])
+            with self.db.connection() as conn:
+                if hasattr(self.db, "_pg_sql"):
+                    lock_clause = " FOR UPDATE"
+                else:
+                    conn.execute("BEGIN IMMEDIATE")
+                    lock_clause = ""
+                tx_db = _ConnectionDatabase(self.db, conn)
+                owner = tx_db.query(
+                    f"""
+                    SELECT status FROM alarm_lifecycle_outbox
+                    WHERE event_id=? AND status='PROCESSING' AND claim_token=?{lock_clause}
+                    """,
+                    (eid, claim_token),
                 )
-                if state:
-                    ps = state[0]["pending_since"] if "pending_since" in state[0].keys() else None
-                    if ps:
-                        pending_since = str(ps)
-                self.bridge.on_alarm_activated(
-                    alarm_key=row["alarm_key"],
-                    zone_id=row["zone_id"],
-                    event_ts=row["occurred_at"],
-                    severity=row.get("severity") or "high",
-                    pending_since=pending_since,
+                if not owner:
+                    logger.warning("Stale worker lost claim on %s before processing", eid)
+                    return False
+                et = row["event_type"]
+                if et == "activated":
+                    state = tx_db.query(
+                        "SELECT pending_since FROM alarm_state WHERE alarm_key=?",
+                        (row["alarm_key"],),
+                    )
+                    pending_since = (
+                        str(state[0]["pending_since"])
+                        if state and state[0]["pending_since"]
+                        else None
+                    )
+                    self.bridge.on_alarm_activated(
+                        alarm_key=row["alarm_key"],
+                        zone_id=row["zone_id"],
+                        event_ts=row["occurred_at"],
+                        severity=row.get("severity") or "high",
+                        pending_since=pending_since,
+                        db=tx_db,
+                    )
+                elif et == "cleared":
+                    self.bridge.on_alarm_cleared(
+                        zone_id=row["zone_id"],
+                        event_ts=row["occurred_at"],
+                        alarm_key=row["alarm_key"],
+                        db=tx_db,
+                    )
+                else:
+                    raise ValueError(f"unknown event_type {et}")
+                updated = tx_db.execute(
+                    """
+                    UPDATE alarm_lifecycle_outbox
+                    SET status='PROCESSED',
+                        processed_at=?,
+                        last_error=NULL,
+                        claim_token=NULL
+                    WHERE event_id=? AND status='PROCESSING' AND claim_token=?
+                    """,
+                    (_iso(self.now_fn()), eid, claim_token),
                 )
-            elif et == "cleared":
-                self.bridge.on_alarm_cleared(
-                    zone_id=row["zone_id"],
-                    event_ts=row["occurred_at"],
-                    alarm_key=row["alarm_key"],
-                )
-            else:
-                raise ValueError(f"unknown event_type {et}")
-            # Fencing: only complete if we still own the claim token
-            self.db.execute(
-                """
-                UPDATE alarm_lifecycle_outbox
-                SET status='PROCESSED',
-                    processed_at=?,
-                    last_error=NULL
-                WHERE event_id=? AND status='PROCESSING' AND last_error=?
-                """,
-                (_iso(self.now_fn()), eid, f"claim:{claim_token}"),
-            )
-            still = self.db.query(
-                "SELECT status FROM alarm_lifecycle_outbox WHERE event_id=?",
-                (eid,),
-            )
-            if still and still[0]["status"] != "PROCESSED":
-                logger.warning(
-                    "Stale worker lost claim on %s; not marking PROCESSED", eid
-                )
-                return False
+                if updated != 1:
+                    raise RuntimeError(f"lifecycle claim lost while processing {eid}")
             return True
         except Exception as exc:
             logger.error("lifecycle outbox %s failed: %s", eid, exc, exc_info=True)
-            attempts = int(row.get("attempt_count") or 0) + 1
+            attempts = int(row.get("attempt_count") or 0)
             if attempts >= MAX_ATTEMPTS:
                 status = "TERMINAL_FAILED"
                 next_retry = None
@@ -204,10 +252,10 @@ class LifecycleOutboxProcessor:
             self.db.execute(
                 """
                 UPDATE alarm_lifecycle_outbox
-                SET status=?, last_error=?, next_retry_at=?
-                WHERE event_id=? AND status='PROCESSING' AND last_error=?
+                SET status=?, last_error=?, next_retry_at=?, claim_token=NULL
+                WHERE event_id=? AND status='PROCESSING' AND claim_token=?
                 """,
-                (status, str(exc)[:1000], next_retry, eid, f"claim:{claim_token}"),
+                (status, str(exc)[:1000], next_retry, eid, claim_token),
             )
             return False
 

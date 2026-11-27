@@ -6,12 +6,13 @@
 - `PostgresDatabase._init_schema` concatenates both scripts on connect
 
 ## What is NOT verified
-- Live Timescale/Postgres execution in CI or this environment
 - Full method parity of every business Python path against `PostgresDatabase`
 - Hypertables for business facts
 - Production role separation / RLS
+- Repeatable PostgreSQL integration coverage in CI
 
 ## Label
-**IMPLEMENTED (DDL) / NOT LIVE-TESTED (runtime)**
+**CORE SENSOR PATH LIVE-SMOKE-TESTED / FULL BUSINESS PARITY NOT VERIFIED**
 
+The Docker TimescaleDB + Mosquitto simulator path was smoke-tested locally.
 SQLite remains the primary verified path for business calculations.

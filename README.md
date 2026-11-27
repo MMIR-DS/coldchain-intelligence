@@ -54,6 +54,7 @@ Demo prints:
 cp .env.example .env
 # REQUIRED: change POSTGRES_PASSWORD and GRAFANA_PASSWORD
 # Stack ports bind to 127.0.0.1 only; still do not expose beyond localhost.
+# Compose fails closed if either password is unset. MQTT is anonymous in this demo.
 # Set POSTGRES_PASSWORD and leave:
 #   USE_INPROCESS_BUS=false
 #   COLDCHAIN_DB_URL=postgresql://coldchain:...@timescaledb:5432/coldchain
@@ -154,8 +155,8 @@ Full formulas: `docs/kpi_dictionary/kpi_dictionary.md`.
 | `--require-integration` fails without Postgres URL | **Verified** |
 | Virtual Zigbee | **Simulated** (by design) |
 | In-process bus | **Simulated** MQTT |
-| PostgreSQL/Timescale schema + backend code | **Implemented; not live-tested here** |
-| Paho MQTT client | **Implemented; not live-tested here** |
+| PostgreSQL/Timescale + Mosquitto simulator path | **Live smoke-tested in Docker** |
+| Paho MQTT transport | **Live smoke-tested in Docker** |
 | Docker Compose stack | **Present; requires Docker Desktop on your host** |
 | Grafana 3 dashboards + datasource | **Present; live render needs Docker** |
 | n8n Postgres outbox + Mailpit workflow | **Template only** — needs credentials; not auto-runnable |

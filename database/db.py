@@ -556,15 +556,17 @@ class Database:
                             "event_id","idempotency_key","alarm_key","device_id","zone_id",
                             "condition","event_type","occurred_at","recorded_at","status",
                             "attempt_count","last_error","processed_at","claimed_at",
-                            "next_retry_at","severity",
+                            "claim_token","next_retry_at","severity",
                         ]
                         return existing[cols.index(name)]
                     same = (
                         str(_g("alarm_key", 2)) == str(alarm_key)
+                        and str(_g("device_id", 3)) == str(device_id)
                         and str(_g("zone_id", 4)) == str(zone_id)
                         and str(_g("event_type", 6)) == str(event_type)
                         and str(_g("occurred_at", 7)) == str(event_timestamp)
                         and str(_g("condition", 5)) == str(condition)
+                        and str(_g("severity", 15)) == str(severity)
                     )
                     if not same:
                         raise ValueError(

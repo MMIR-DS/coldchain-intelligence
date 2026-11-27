@@ -236,7 +236,7 @@ BEGIN
         )
     ) THEN
         RAISE EXCEPTION 'ACTUAL_LOSS requires an evidence verification';
-    END;
+    END IF;
     RETURN NEW;
 END;
 $$;

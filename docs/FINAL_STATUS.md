@@ -1,6 +1,6 @@
 # Final Project Status — ColdChain Intelligence
 
-**Date:** 2026-11-07  
+**Date:** 2026-11-27
 **Authoritative test count:** see `VERSION.txt` and `docs/test_reports/reliability_test_report.md` (regenerate with `pytest`).
 
 ## Verified locally (Python + SQLite + in-process bus)
@@ -9,22 +9,23 @@
 - Demo: identity proof in DB; consumer retry + local spool; alarm outbox
 - Single-transaction `persist_accepted_reading` is the production write path
 
-## Implemented, not live-tested here
+## Live-smoke-tested in Docker
 
-- PostgreSQL/Timescale schema + backend methods
-- Paho MQTT client
-- Docker Compose (127.0.0.1 binds), Grafana, n8n template, Mailpit
+- TimescaleDB/PostgreSQL and Paho MQTT/Mosquitto simulator path
+- Observed 135 raw readings, 135 completed alarm evaluations, 6 alarm events, and 2 processed lifecycle events
+- Grafana, n8n, and Mailpit containers became healthy; dashboard rendering and workflow delivery were not exercised
 
 ## Known residual gaps
 
 - Post-PUBACK loss window if persist, enqueue, and spool all fail
-- Integration path not executed in all review environments
+- Full PostgreSQL business-method parity is not covered by repeatable CI integration tests
 - Alarm precision/recall on demo is smoke-scale
 - Global DB RLock limits throughput
 - Gateway buffer is identity-deduped: wipe `gateway_buffer.db` between seeded demo runs if reusing the same data dir
 
 
-## Postgres parity (implemented, not live-run here)
+## Postgres parity
 
 - `commit_alarm_transition`, `last_event_ts` upsert, identity collision quarantine mirror SQLite.
-- Still requires a live Timescale/Postgres integration test environment to claim verified.
+- Core sensor/alarm lifecycle path was smoke-tested against live Timescale/Postgres and Mosquitto on 2026-11-27.
+- Full business-method parity, production role separation/RLS, and repeatable PostgreSQL CI coverage remain unverified.

@@ -84,25 +84,45 @@ class AlarmExcursionBridge:
         event_ts: str,
         severity: str = "high",
         pending_since: Optional[str] = None,
+        db: Any = None,
     ) -> str:
+        db = db or self.db
         condition = alarm_key.split(":")[-1] if ":" in alarm_key else alarm_key
         if condition not in TEMP_CONDITIONS:
             return ""
 
-        rows = self.db.query(
+        association_ts = pending_since or event_ts
+        existing_link = db.query(
+            """
+            SELECT l.excursion_id FROM excursion_alarm_links l
+            JOIN excursion_events e ON e.excursion_id = l.excursion_id
+            WHERE l.alarm_key=? AND l.active=1 AND e.zone_id=? AND e.status='open'
+            """,
+            (alarm_key, zone_id),
+        )
+        if existing_link:
+            return existing_link[0]["excursion_id"]
+
+        rows = db.query(
             """
             SELECT * FROM excursion_events
             WHERE zone_id = ? AND status = 'open'
-            ORDER BY started_at DESC LIMIT 1
+              AND started_at <= ?
+              AND (ended_at IS NULL OR ended_at >= ?)
+            ORDER BY started_at DESC
             """,
-            (zone_id,),
+            (zone_id, association_ts, association_ts),
         )
-        if rows:
+        if len(rows) > 1:
+            raise ValueError(
+                f"ambiguous excursion association for {alarm_key} at {association_ts}"
+            )
+        if len(rows) == 1:
             eid = rows[0]["excursion_id"]
         else:
             eid = f"exc-{uuid.uuid4().hex}"
-            started_at = pending_since or event_ts
-            self.db.execute(
+            started_at = association_ts
+            db.execute(
                 """
                 INSERT INTO excursion_events
                 (excursion_id, zone_id, started_at, ended_at, severity, source_alarm_key, status)
@@ -110,7 +130,7 @@ class AlarmExcursionBridge:
                 """,
                 (eid, zone_id, started_at, severity, alarm_key),
             )
-        self.db.execute(
+        db.execute(
             """
             INSERT INTO excursion_alarm_links (excursion_id, alarm_key, active, linked_at, cleared_at)
             VALUES (?, ?, 1, ?, NULL)
@@ -127,14 +147,16 @@ class AlarmExcursionBridge:
         zone_id: str,
         event_ts: str,
         alarm_key: Optional[str] = None,
+        db: Any = None,
     ) -> int:
+        db = db or self.db
         if not alarm_key:
             return 0
         condition = alarm_key.split(":")[-1] if ":" in alarm_key else alarm_key
         if condition not in TEMP_CONDITIONS:
             return 0
 
-        links = self.db.query(
+        links = db.query(
             """
             SELECT l.excursion_id FROM excursion_alarm_links l
             JOIN excursion_events e ON e.excursion_id = l.excursion_id
@@ -145,7 +167,7 @@ class AlarmExcursionBridge:
         closed = 0
         for row in links:
             eid = row["excursion_id"]
-            self.db.execute(
+            db.execute(
                 """
                 UPDATE excursion_alarm_links
                 SET active=0, cleared_at=?
@@ -153,7 +175,7 @@ class AlarmExcursionBridge:
                 """,
                 (event_ts, eid, alarm_key),
             )
-            active = self.db.query(
+            active = db.query(
                 """
                 SELECT COUNT(*) AS c FROM excursion_alarm_links
                 WHERE excursion_id=? AND active=1
@@ -161,7 +183,7 @@ class AlarmExcursionBridge:
                 (eid,),
             )
             if int(active[0]["c"]) == 0:
-                self.db.execute(
+                db.execute(
                     """
                     UPDATE excursion_events
                     SET ended_at = COALESCE(ended_at, ?), status = 'closed'
@@ -174,9 +196,9 @@ class AlarmExcursionBridge:
                     from business.excursion_correlation import ExcursionCorrelationService
                     from business.impact_engine import BusinessImpactEngine
 
-                    corr = ExcursionCorrelationService(self.db)
+                    corr = ExcursionCorrelationService(db)
                     exposures = corr.correlate(eid, as_of=event_ts)
-                    impact = BusinessImpactEngine(self.db)
+                    impact = BusinessImpactEngine(db)
                     for exp in exposures:
                         if exp.get("quantity_exposed", 0) > 0:
                             impact.record_exposure_value(
@@ -193,7 +215,7 @@ class AlarmExcursionBridge:
                         exc_info=True,
                     )
                     try:
-                        self.db.execute(
+                        db.execute(
                             """
                             INSERT INTO business_automation_failures
                             (failure_id, excursion_id, stage, error_text, event_ts, resolved)

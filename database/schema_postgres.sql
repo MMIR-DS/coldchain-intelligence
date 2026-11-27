@@ -307,6 +307,7 @@ CREATE TABLE IF NOT EXISTS alarm_lifecycle_outbox (
     last_error        TEXT,
     processed_at      TIMESTAMPTZ,
     claimed_at        TIMESTAMPTZ,
+    claim_token       TEXT,
     next_retry_at     TIMESTAMPTZ,
     severity          TEXT
 );

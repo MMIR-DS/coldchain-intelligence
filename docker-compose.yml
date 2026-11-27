@@ -1,9 +1,9 @@
 # ColdChain Intelligence – optional full stack (NOT the verified default path)
 # Requires Docker on the host. Local verified path needs only Python + SQLite.
 #
-# SECURITY: ports bind to 127.0.0.1 only. Default passwords (admin / coldchain_dev)
-# are for localhost demos. Do NOT expose this stack on a network without changing
-# secrets and enabling MQTT authentication.
+# SECURITY: ports bind to 127.0.0.1 only. Set non-default database and Grafana
+# passwords in .env; Compose refuses to start when either is missing. MQTT remains
+# anonymous for this localhost-only demo and must not be exposed to a network.
 #
 # Start:  docker compose up -d --build
 # Demo:   docker compose run --rm simulator
@@ -27,7 +27,7 @@ services:
     image: timescale/timescaledb:2.17.2-pg16
     environment:
       POSTGRES_USER: coldchain
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coldchain_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: coldchain
     ports:
       - "127.0.0.1:5432:5432"
@@ -46,9 +46,9 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coldchain_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
@@ -68,7 +68,7 @@ services:
       DB_POSTGRESDB_PORT: 5432
       DB_POSTGRESDB_DATABASE: coldchain
       DB_POSTGRESDB_USER: coldchain
-      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:-coldchain_dev}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       WEBHOOK_URL: http://localhost:5678/
     volumes:
       - n8n_data:/home/node/.n8n
@@ -90,7 +90,7 @@ services:
       MQTT_HOST: mosquitto
       MQTT_PORT: 1883
       USE_INPROCESS_BUS: "false"
-      COLDCHAIN_DB_URL: postgresql://coldchain:${POSTGRES_PASSWORD:-coldchain_dev}@timescaledb:5432/coldchain
+      COLDCHAIN_DB_URL: postgresql://coldchain:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@timescaledb:5432/coldchain
       SAMPLING_INTERVAL: "5.0"
       SIM_SEED: "42"
       COLDCHAIN_DATA: /data
