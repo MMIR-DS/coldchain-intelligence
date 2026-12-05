@@ -660,35 +660,29 @@ class PostgresDatabase:
                 except psycopg2.IntegrityError as exc:
                     conn.rollback()
                     if isinstance(exc, pg_errors.UniqueViolation) or "unique" in str(exc).lower():
-                        try:
-                            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
-                                cur2.execute(
-                                    """
-                                    SELECT msg_id, event_timestamp, temperature FROM sensor_readings_raw
-                                    WHERE logical_identity=%s LIMIT 1
-                                    """,
-                                    (identity,),
+                        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
+                            cur2.execute(
+                                "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=%s LIMIT 1",
+                                (identity,),
+                            )
+                            row = cur2.fetchone()
+                            if row is None:
+                                raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                            existing_payload = row["payload_json"]
+                            if isinstance(existing_payload, str):
+                                existing_payload = json.loads(existing_payload)
+                            if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
+                                self.quarantine(
+                                    reason="identity_collision",
+                                    payload=json.dumps(env.to_dict())[:2000],
+                                    msg_id=env.msg_id,
+                                    logical_identity=identity,
+                                    rule_id="identity_collision",
                                 )
-                                row = cur2.fetchone()
-                                if row is not None:
-                                    existing_msg = row["msg_id"]
-                                    existing_ts = row["event_timestamp"]
-                                    existing_temp = row["temperature"]
-                                    temp_changed = (
-                                        existing_temp is not None
-                                        and env.temperature is not None
-                                        and float(existing_temp) != float(env.temperature)
-                                    )
-                                    if existing_msg != env.msg_id or existing_ts != env.event_timestamp or temp_changed:
-                                        self.quarantine(
-                                            reason="identity_collision",
-                                            payload=json.dumps(env.to_dict())[:2000],
-                                            msg_id=env.msg_id,
-                                            logical_identity=identity,
-                                            rule_id="identity_collision",
-                                        )
-                        except Exception:
-                            pass
+                                try:
+                                    self.increment_metric("identity_collisions")
+                                except Exception:
+                                    logger.warning("identity_collisions metric failed", exc_info=True)
                         return False
                     raise
 
