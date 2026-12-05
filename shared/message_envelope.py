@@ -209,3 +209,13 @@ EXAMPLE_INVALID_RANGE: dict[str, Any] = {
     "humidity": 150.0,  # out of range
     "battery_level": -5.0,
 }
+
+def identity_comparison_payload(envelope: SensorReadingEnvelope | dict[str, Any]) -> dict[str, Any]:
+    """Canonical payload for distinguishing a replay from an identity collision.
+
+    gateway_timestamp is excluded because validation may assign a fresh receipt
+    timestamp when the original source omitted it. All other fields are compared.
+    """
+    data = envelope.to_dict() if isinstance(envelope, SensorReadingEnvelope) else dict(envelope)
+    data.pop("gateway_timestamp", None)
+    return data
