@@ -15,7 +15,7 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 
 from shared.config import AppConfig, CONFIG
 from shared.logging_utils import setup_logger
-from shared.message_envelope import SensorReadingEnvelope
+from shared.message_envelope import SensorReadingEnvelope, identity_comparison_payload
 from shared.virtual_clock import get_clock
 from shared.backoff import retry_backoff_seconds
 
@@ -906,32 +906,21 @@ class Database:
                 collision_payload = None
                 try:
                     rows = conn.execute(
-                        """
-                        SELECT msg_id, event_timestamp, temperature FROM sensor_readings_raw
-                        WHERE logical_identity=?
-                        """,
+                        "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=?",
                         (identity,),
                     ).fetchall()
-                    if rows:
-                        row = rows[0]
-                        existing_msg = row["msg_id"] if "msg_id" in row.keys() else row[0]
-                        existing_ts = row["event_timestamp"] if "event_timestamp" in row.keys() else row[1]
-                        existing_temp = row["temperature"] if "temperature" in row.keys() else row[2]
-                        new_ts = env.event_timestamp.isoformat().replace("+00:00", "Z")
-                        temp_changed = existing_temp is not None and env.temperature != existing_temp
-                        if existing_msg != env.msg_id or str(existing_ts) != new_ts or temp_changed:
-                            collision_payload = {
-                                "payload": json.dumps(env.to_dict())[:2000],
-                                "msg_id": env.msg_id,
-                                "logical_identity": identity,
-                            }
+                    if not rows:
+                        raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                    existing_payload = json.loads(rows[0]["payload_json"])
+                    if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
+                        collision_payload = {
+                            "payload": json.dumps(env.to_dict())[:2000],
+                            "msg_id": env.msg_id,
+                            "logical_identity": identity,
+                        }
                 except Exception as lookup_exc:
-                    logger.error(
-                        "Identity collision lookup failed for %s: %s",
-                        identity,
-                        lookup_exc,
-                    )
-                # Mark for post-handler quarantine (separate connection, never silent pass)
+                    logger.error("Identity collision lookup failed for %s: %s", identity, lookup_exc)
+                    raise
                 if collision_payload is not None:
                     self._pending_collision_quarantine = collision_payload
                 return False
