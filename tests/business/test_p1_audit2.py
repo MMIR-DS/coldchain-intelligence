@@ -98,3 +98,21 @@ def test_postgres_has_execute_method():
     assert "def execute(" in src
     assert "def _pg_sql(" in src
     assert "%s" in src
+
+
+def test_orphan_reconciliation_preserves_excursion_while_alarm_active(tmp_path):
+    _, db = _db(tmp_path, "active-orphan")
+    bridge = AlarmExcursionBridge(db)
+    alarm_key = "zone1-sensor-a:high_temperature"
+    eid = bridge.on_alarm_activated(
+        alarm_key=alarm_key, zone_id="zone-1", event_ts="2026-11-05T09:00:00Z"
+    )
+    db.execute("UPDATE excursion_alarm_links SET active=0 WHERE excursion_id=?", (eid,))
+    db.execute(
+        """UPDATE alarm_state SET state='active', activated_at=?
+           WHERE alarm_key=?""",
+        ("2026-11-05T09:00:00Z", alarm_key),
+    )
+    assert bridge.reconcile_orphan_excursions(event_ts="2026-11-05T11:00:00Z") == 0
+    status = db.query("SELECT status FROM excursion_events WHERE excursion_id=?", (eid,))[0]["status"]
+    assert status == "open"
