@@ -622,12 +622,8 @@ class AlarmEngine:
         except Exception as exc:
             logger.error("lifecycle outbox recover failed: %s", exc)
         if getattr(self, "excursion_bridge", None) is not None:
-            try:
-                n = self.excursion_bridge.reconcile_orphan_excursions()
-                if n:
-                    logger.info("Reconciled %d orphan open excursions", n)
-            except Exception as exc:
-                logger.error("Orphan excursion reconcile failed: %s", exc)
+            # Restore active alarm associations before considering any excursion stale.
+            # A broad orphan sweep can close an excursion whose active link was lost.
             try:
                 n2 = self._lifecycle_processor().reconcile_missing_associations()
                 if n2:

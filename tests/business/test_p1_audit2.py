@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from datetime import datetime, timezone, timedelta
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -98,3 +99,18 @@ def test_postgres_has_execute_method():
     assert "def execute(" in src
     assert "def _pg_sql(" in src
     assert "%s" in src
+
+
+def test_orphan_reconciliation_preserves_excursion_while_alarm_active(tmp_path):
+    cfg, db = _db(tmp_path, "active-orphan")
+    eng = AlarmEngine(cfg, db)
+    t0 = datetime(2026, 11, 5, 9, 0, 0, tzinfo=timezone.utc)
+    eng.evaluate_reading("zone1-sensor-a", "zone-1", -5.0, t0)
+    eng.evaluate_reading("zone1-sensor-a", "zone-1", -5.0, t0 + timedelta(seconds=70))
+    bridge = eng.excursion_bridge
+    assert bridge is not None
+    eid = db.query("SELECT excursion_id FROM excursion_events WHERE status='open'")[0]["excursion_id"]
+    db.execute("UPDATE excursion_alarm_links SET active=0 WHERE excursion_id=?", (eid,))
+    assert bridge.reconcile_orphan_excursions(event_ts="2026-11-05T11:00:00Z") == 0
+    status = db.query("SELECT status FROM excursion_events WHERE excursion_id=?", (eid,))[0]["status"]
+    assert status == "open"

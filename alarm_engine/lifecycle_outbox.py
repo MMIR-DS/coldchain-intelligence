@@ -456,13 +456,9 @@ class LifecycleOutboxProcessor:
                             logger.error("restore link failed %s: %s", eid, exc)
                 continue
             if cls == "STALE_ORPHAN":
-                # Safe to close: no active temp alarms, no pending outbox
+                # Close only this classified orphan, with transactional safety guards.
                 if self.bridge:
                     try:
-                        n = self.bridge.reconcile_orphan_excursions(
-                            event_ts=_iso(self.now_fn())
-                        )
-                        # Also force-close this specific excursion if still open with 0 links
                         self.db.execute(
                             """
                             UPDATE excursion_events
@@ -477,8 +473,12 @@ class LifecycleOutboxProcessor:
                                 WHERE zone_id=? AND state IN ('active','acknowledged')
                                   AND condition IN ('high_temperature','low_temperature')
                               )
+                              AND NOT EXISTS (
+                                SELECT 1 FROM alarm_lifecycle_outbox
+                                WHERE zone_id=? AND status IN ('PENDING','RETRYABLE_FAILED','PROCESSING')
+                              )
                             """,
-                            (_iso(self.now_fn()), eid, eid, zone),
+                            (_iso(self.now_fn()), eid, eid, zone, zone),
                         )
                         counts["closed"] += 1
                     except Exception as exc:

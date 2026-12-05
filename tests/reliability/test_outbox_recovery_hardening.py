@@ -431,3 +431,42 @@ def test_alarm_activation_uses_event_time_for_open_excursions(tmp_path):
         ("zone1-sensor-a:high_temperature",),
     )
     assert [row["excursion_id"] for row in links] == ["exc-older"]
+
+
+def test_recover_state_restores_active_link_before_orphan_close(tmp_path):
+    cfg, db, eng = _fresh(tmp_path, "recover-active-link")
+    t0 = datetime(2026, 11, 5, 10, 0, 0, tzinfo=timezone.utc)
+    eng.evaluate_reading("zone1-sensor-a", "zone-1", -5.0, t0)
+    eng.evaluate_reading("zone1-sensor-a", "zone-1", -5.0, t0 + timedelta(seconds=70))
+    db.execute("DELETE FROM excursion_alarm_links")
+    before = db.query("SELECT excursion_id FROM excursion_events WHERE status='open'")
+    assert before
+    eng.recover_state()
+    after = db.query("SELECT status FROM excursion_events WHERE excursion_id=?", (before[0]["excursion_id"],))[0]
+    assert after["status"] == "open"
+    links = db.query(
+        "SELECT * FROM excursion_alarm_links WHERE alarm_key=? AND active=1",
+        ("zone1-sensor-a:high_temperature",),
+    )
+    assert links
+
+
+def test_stale_orphan_with_pending_lifecycle_event_is_not_closed(tmp_path):
+    _, db, eng = _fresh(tmp_path, "pending-stale-orphan")
+    db.execute(
+        """INSERT INTO excursion_events
+           (excursion_id, zone_id, started_at, ended_at, severity, source_alarm_key, status)
+           VALUES ('exc-pending', 'zone-1', '2026-11-05T09:00:00Z', NULL, 'high', 'x', 'open')"""
+    )
+    db.execute(
+        """INSERT INTO alarm_lifecycle_outbox
+           (event_id, idempotency_key, alarm_key, device_id, zone_id, condition,
+            event_type, occurred_at, status, severity)
+           VALUES ('event-pending', 'idem-pending', 'x', 'x', 'zone-1',
+                   'high_temperature', 'cleared', '2026-11-05T10:00:00Z', 'RETRYABLE_FAILED', 'high')"""
+    )
+    proc = LifecycleOutboxProcessor(db, eng.excursion_bridge)
+    stats = proc.reconcile_unlinked_open_excursions()
+    status = db.query("SELECT status FROM excursion_events WHERE excursion_id='exc-pending'")[0]["status"]
+    assert stats["pending_left"] >= 1
+    assert status == "open"

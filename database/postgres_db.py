@@ -20,7 +20,7 @@ import psycopg2.extras
 
 from shared.config import AppConfig, CONFIG
 from shared.logging_utils import setup_logger
-from shared.message_envelope import SensorReadingEnvelope
+from shared.message_envelope import SensorReadingEnvelope, identity_comparison_payload
 
 logger = setup_logger("database.postgres")
 
@@ -195,6 +195,29 @@ class PostgresDatabase:
                 except psycopg2.IntegrityError as exc:
                     conn.rollback()
                     if isinstance(exc, pg_errors.UniqueViolation) or "unique" in str(exc).lower():
+                        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
+                            cur2.execute(
+                                "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=%s LIMIT 1",
+                                (identity,),
+                            )
+                            row = cur2.fetchone()
+                            if row is None:
+                                raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                            existing_payload = row["payload_json"]
+                            if isinstance(existing_payload, str):
+                                existing_payload = json.loads(existing_payload)
+                            if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
+                                self.quarantine(
+                                    reason="identity_collision",
+                                    payload=json.dumps(env.to_dict())[:2000],
+                                    msg_id=env.msg_id,
+                                    logical_identity=identity,
+                                    rule_id="identity_collision",
+                                )
+                                try:
+                                    self.increment_metric("identity_collisions")
+                                except Exception:
+                                    logger.warning("identity_collisions metric failed", exc_info=True)
                         return False
                     raise
 
@@ -432,19 +455,26 @@ class PostgresDatabase:
                          event_type, occurred_at, status, severity)
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s)
                         ON CONFLICT (idempotency_key) DO NOTHING
+                        RETURNING event_id
                         """,
                         (
-                            f"alo-{_uuid.uuid4().hex[:16]}",
-                            idem,
-                            alarm_key,
-                            device_id,
-                            zone_id,
-                            condition,
-                            event_type,
-                            event_timestamp,
-                            severity,
+                            f"alo-{_uuid.uuid4().hex[:16]}", idem, alarm_key, device_id,
+                            zone_id, condition, event_type, event_timestamp, severity,
                         ),
                     )
+                    if cur.fetchone() is None:
+                        cur.execute(
+                            """
+                            SELECT 1 FROM alarm_lifecycle_outbox
+                            WHERE idempotency_key=%s AND alarm_key=%s AND device_id=%s
+                              AND zone_id=%s AND condition=%s AND event_type=%s
+                              AND occurred_at=%s AND severity IS NOT DISTINCT FROM %s
+                            """,
+                            (idem, alarm_key, device_id, zone_id, condition, event_type,
+                             event_timestamp, severity),
+                        )
+                        if cur.fetchone() is None:
+                            raise ValueError(f"Lifecycle outbox idempotency collision for {idem}")
 
     def insert_alarm_event(
         self,
@@ -630,35 +660,29 @@ class PostgresDatabase:
                 except psycopg2.IntegrityError as exc:
                     conn.rollback()
                     if isinstance(exc, pg_errors.UniqueViolation) or "unique" in str(exc).lower():
-                        try:
-                            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
-                                cur2.execute(
-                                    """
-                                    SELECT msg_id, event_timestamp, temperature FROM sensor_readings_raw
-                                    WHERE logical_identity=%s LIMIT 1
-                                    """,
-                                    (identity,),
+                        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
+                            cur2.execute(
+                                "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=%s LIMIT 1",
+                                (identity,),
+                            )
+                            row = cur2.fetchone()
+                            if row is None:
+                                raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                            existing_payload = row["payload_json"]
+                            if isinstance(existing_payload, str):
+                                existing_payload = json.loads(existing_payload)
+                            if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
+                                self.quarantine(
+                                    reason="identity_collision",
+                                    payload=json.dumps(env.to_dict())[:2000],
+                                    msg_id=env.msg_id,
+                                    logical_identity=identity,
+                                    rule_id="identity_collision",
                                 )
-                                row = cur2.fetchone()
-                                if row is not None:
-                                    existing_msg = row["msg_id"]
-                                    existing_ts = row["event_timestamp"]
-                                    existing_temp = row["temperature"]
-                                    temp_changed = (
-                                        existing_temp is not None
-                                        and env.temperature is not None
-                                        and float(existing_temp) != float(env.temperature)
-                                    )
-                                    if existing_msg != env.msg_id or existing_ts != env.event_timestamp or temp_changed:
-                                        self.quarantine(
-                                            reason="identity_collision",
-                                            payload=json.dumps(env.to_dict())[:2000],
-                                            msg_id=env.msg_id,
-                                            logical_identity=identity,
-                                            rule_id="identity_collision",
-                                        )
-                        except Exception:
-                            pass
+                                try:
+                                    self.increment_metric("identity_collisions")
+                                except Exception:
+                                    logger.warning("identity_collisions metric failed", exc_info=True)
                         return False
                     raise
 
