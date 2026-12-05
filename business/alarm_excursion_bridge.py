@@ -235,7 +235,7 @@ class AlarmExcursionBridge:
         return closed
 
     def reconcile_orphan_excursions(self, *, event_ts: Optional[str] = None) -> int:
-        """Close open excursions whose alarm links are all inactive (crash recovery)."""
+        """Close only proven stale excursions; missing links alone are not proof."""
         from datetime import datetime, timezone
 
         ts = event_ts or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -246,10 +246,7 @@ class AlarmExcursionBridge:
         for row in open_rows:
             eid = row["excursion_id"]
             active = self.db.query(
-                """
-                SELECT COUNT(*) AS c FROM excursion_alarm_links
-                WHERE excursion_id=? AND active=1
-                """,
+                "SELECT COUNT(*) AS c FROM excursion_alarm_links WHERE excursion_id=? AND active=1",
                 (eid,),
             )
             links = self.db.query(
@@ -258,11 +255,30 @@ class AlarmExcursionBridge:
             )
             n_active = int(active[0]["c"])
             n_links = int(links[0]["c"])
-            if n_active == 0 and n_links > 0:
+            zone_rows = self.db.query(
+                "SELECT zone_id FROM excursion_events WHERE excursion_id=?", (eid,)
+            )
+            zone_id = zone_rows[0]["zone_id"] if zone_rows else None
+            if not zone_id:
+                continue
+            active_alarms = self.db.query(
+                """SELECT COUNT(*) AS c FROM alarm_state
+                   WHERE zone_id=? AND state IN ('active','acknowledged')
+                     AND condition IN ('high_temperature','low_temperature')""",
+                (zone_id,),
+            )
+            pending = self.db.query(
+                """SELECT COUNT(*) AS c FROM alarm_lifecycle_outbox
+                   WHERE zone_id=? AND status IN ('PENDING','RETRYABLE_FAILED','PROCESSING')""",
+                (zone_id,),
+            )
+            if (n_active == 0 and n_links > 0
+                    and int(active_alarms[0]["c"]) == 0
+                    and int(pending[0]["c"]) == 0):
                 self.db.execute(
                     """
                     UPDATE excursion_events
-                    SET ended_at = COALESCE(ended_at, ?), status='closed'
+                    SET ended_at=COALESCE(ended_at, ?), status='closed'
                     WHERE excursion_id=? AND status='open'
                     """,
                     (ts, eid),
