@@ -241,8 +241,24 @@ class Database:
         Kept for tests/helpers that only need the raw row. Not transactional with validated.
         """
         identity = env.logical_identity
+        canonical_payload = json.dumps(
+            identity_comparison_payload(env), sort_keys=True, separators=(",", ":")
+        )
         with self.connection() as conn:
             try:
+                # The durable identity ledger is intentionally outside telemetry
+                # retention. It preserves deduplication after raw hypertable pruning.
+                conn.execute(
+                    """
+                    INSERT INTO message_identity
+                    (logical_identity, device_id, boot_epoch, sequence_number, msg_id, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        identity, env.device_id, env.boot_epoch, env.sequence_number,
+                        env.msg_id, canonical_payload,
+                    ),
+                )
                 conn.execute(
                     """
                     INSERT INTO sensor_readings_raw
@@ -789,13 +805,29 @@ class Database:
 
     def persist_accepted_reading(self, env: "SensorReadingEnvelope") -> bool:
         """
-        Single-transaction persist of raw (+ validated when not INVALID).
+        Single-transaction persist of identity ledger + raw (+ validated when not INVALID).
         Returns False only on unique-constraint duplicate.
         Other integrity errors propagate for retry/quarantine.
         """
         identity = env.logical_identity
+        canonical_payload = json.dumps(
+            identity_comparison_payload(env), sort_keys=True, separators=(",", ":")
+        )
         with self.connection() as conn:
             try:
+                # The durable identity ledger is intentionally outside telemetry
+                # retention. It preserves deduplication after raw hypertable pruning.
+                conn.execute(
+                    """
+                    INSERT INTO message_identity
+                    (logical_identity, device_id, boot_epoch, sequence_number, msg_id, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        identity, env.device_id, env.boot_epoch, env.sequence_number,
+                        env.msg_id, canonical_payload,
+                    ),
+                )
                 conn.execute(
                     """
                     INSERT INTO sensor_readings_raw
@@ -907,16 +939,25 @@ class Database:
                 conn.rollback()
                 if not _is_unique_violation(exp):
                     raise
-                # Unique hit: classify duplicate vs collision OUTSIDE the failed txn.
-                # Return False either way; schedule collision quarantine via flag for after exit.
+                # Unique hit: compare against the durable identity ledger, not the
+                # retention-managed raw table. Legacy rows with no fingerprint are
+                # conservatively treated as duplicates because their original payload
+                # may already have been pruned.
                 collision_payload = None
-                try:
+                rows = conn.execute(
+                    "SELECT payload_json FROM message_identity WHERE logical_identity=?",
+                    (identity,),
+                ).fetchall()
+                if not rows:
+                    # Compatibility for raw rows created by deprecated insert_raw().
                     rows = conn.execute(
                         "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=?",
                         (identity,),
                     ).fetchall()
-                    if not rows:
-                        raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                if not rows:
+                    # Do not mask an unrelated uniqueness failure as a duplicate.
+                    raise
+                if rows and rows[0]["payload_json"]:
                     existing_payload = json.loads(rows[0]["payload_json"])
                     if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
                         collision_payload = {
@@ -924,9 +965,6 @@ class Database:
                             "msg_id": env.msg_id,
                             "logical_identity": identity,
                         }
-                except Exception as lookup_exc:
-                    logger.error("Identity collision lookup failed for %s: %s", identity, lookup_exc)
-                    raise
                 if collision_payload is not None:
                     self._pending_collision_quarantine = collision_payload
                 return False

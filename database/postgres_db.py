@@ -122,6 +122,9 @@ class PostgresDatabase:
 
     def insert_raw(self, env: SensorReadingEnvelope) -> bool:
         identity = env.logical_identity
+        canonical_payload = json.dumps(
+            identity_comparison_payload(env), sort_keys=True, separators=(",", ":")
+        )
         with self.connection() as conn:
             with conn.cursor() as cur:
                 try:
@@ -130,8 +133,8 @@ class PostgresDatabase:
                     cur.execute(
                         """
                         INSERT INTO message_identity
-                        (logical_identity, device_id, boot_epoch, sequence_number, msg_id)
-                        VALUES (%s,%s,%s,%s,%s)
+                        (logical_identity, device_id, boot_epoch, sequence_number, msg_id, payload_json)
+                        VALUES (%s,%s,%s,%s,%s,%s::jsonb)
                         """,
                         (
                             identity,
@@ -139,6 +142,7 @@ class PostgresDatabase:
                             env.boot_epoch,
                             env.sequence_number,
                             env.msg_id,
+                            canonical_payload,
                         ),
                     )
                     cur.execute(
@@ -197,16 +201,21 @@ class PostgresDatabase:
                     if isinstance(exc, pg_errors.UniqueViolation) or "unique" in str(exc).lower():
                         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
                             cur2.execute(
-                                "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=%s LIMIT 1",
+                                "SELECT payload_json FROM message_identity WHERE logical_identity=%s",
                                 (identity,),
                             )
                             row = cur2.fetchone()
                             if row is None:
-                                raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                                # A different raw-table uniqueness violation is not
+                                # silently reclassified as an identity duplicate.
+                                raise
                             existing_payload = row["payload_json"]
                             if isinstance(existing_payload, str):
                                 existing_payload = json.loads(existing_payload)
-                            if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
+                            if existing_payload is not None and (
+                                identity_comparison_payload(existing_payload)
+                                != identity_comparison_payload(env)
+                            ):
                                 self.quarantine(
                                     reason="identity_collision",
                                     payload=json.dumps(env.to_dict())[:2000],
@@ -576,16 +585,22 @@ class PostgresDatabase:
     def persist_accepted_reading(self, env: SensorReadingEnvelope) -> bool:
         """Single transaction: message_identity + raw + validated (if not INVALID)."""
         identity = env.logical_identity
+        canonical_payload = json.dumps(
+            identity_comparison_payload(env), sort_keys=True, separators=(",", ":")
+        )
         with self.connection() as conn:
             with conn.cursor() as cur:
                 try:
                     cur.execute(
                         """
                         INSERT INTO message_identity
-                        (logical_identity, device_id, boot_epoch, sequence_number, msg_id)
-                        VALUES (%s,%s,%s,%s,%s)
+                        (logical_identity, device_id, boot_epoch, sequence_number, msg_id, payload_json)
+                        VALUES (%s,%s,%s,%s,%s,%s::jsonb)
                         """,
-                        (identity, env.device_id, env.boot_epoch, env.sequence_number, env.msg_id),
+                        (
+                            identity, env.device_id, env.boot_epoch, env.sequence_number,
+                            env.msg_id, canonical_payload,
+                        ),
                     )
                     cur.execute(
                         """
@@ -680,16 +695,21 @@ class PostgresDatabase:
                     if isinstance(exc, pg_errors.UniqueViolation) or "unique" in str(exc).lower():
                         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur2:
                             cur2.execute(
-                                "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=%s LIMIT 1",
+                                "SELECT payload_json FROM message_identity WHERE logical_identity=%s",
                                 (identity,),
                             )
                             row = cur2.fetchone()
                             if row is None:
-                                raise RuntimeError(f"Unique identity conflict without stored row: {identity}")
+                                # A different raw-table uniqueness violation is not
+                                # silently reclassified as an identity duplicate.
+                                raise
                             existing_payload = row["payload_json"]
                             if isinstance(existing_payload, str):
                                 existing_payload = json.loads(existing_payload)
-                            if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
+                            if existing_payload is not None and (
+                                identity_comparison_payload(existing_payload)
+                                != identity_comparison_payload(env)
+                            ):
                                 self.quarantine(
                                     reason="identity_collision",
                                     payload=json.dumps(env.to_dict())[:2000],

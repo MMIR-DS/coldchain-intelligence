@@ -50,9 +50,9 @@ CREATE TABLE IF NOT EXISTS message_identity (
     boot_epoch       BIGINT NOT NULL,
     sequence_number  INTEGER NOT NULL,
     first_seen_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    msg_id           TEXT
+    msg_id           TEXT,
+    payload_json     JSONB
 );
-
 -- Raw readings (hypertable on event_timestamp)
 
 CREATE TABLE IF NOT EXISTS sensor_readings_raw (
@@ -80,6 +80,14 @@ SELECT create_hypertable(
     if_not_exists => TRUE,
     migrate_data => TRUE
 );
+
+-- Add/backfill the durable identity fingerprint only after the raw hypertable exists.
+ALTER TABLE message_identity ADD COLUMN IF NOT EXISTS payload_json JSONB;
+UPDATE message_identity i
+SET payload_json = r.payload_json
+FROM sensor_readings_raw r
+WHERE i.logical_identity = r.logical_identity
+  AND i.payload_json IS NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_raw_identity
     ON sensor_readings_raw (device_id, boot_epoch, sequence_number, event_timestamp);
