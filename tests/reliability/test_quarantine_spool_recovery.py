@@ -59,7 +59,7 @@ def test_quarantine_spool_replays_as_quarantine_not_sensor_reading(tmp_path, mon
 
 
 def test_invalid_reading_quarantine_is_atomic_and_routes_quality_alarm(tmp_path):
-    _, db, service = make_env(tmp_path)
+    cfg, db, service = make_env(tmp_path)
     data = dict(EXAMPLE_VALID)
     data["msg_id"] = "invalid-atomic-test"
     data["sequence_number"] = 987654
