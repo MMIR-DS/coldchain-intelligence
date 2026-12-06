@@ -292,3 +292,39 @@ DROP TRIGGER IF EXISTS trg_impact_revisions_immutable ON business_impact_revisio
 CREATE TRIGGER trg_impact_revisions_immutable
 BEFORE UPDATE OR DELETE ON business_impact_revisions
 FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+-- Effective read models select the latest append-only correction without rewriting base rows.
+CREATE OR REPLACE VIEW v_excursion_lot_exposures_effective AS
+SELECT e.exposure_id, e.excursion_id, e.lot_id, e.zone_id,
+       COALESCE(r.quantity_exposed, e.quantity_exposed) AS quantity_exposed,
+       COALESCE(r.unit, e.unit) AS unit,
+       COALESCE(r.exposure_start, e.exposure_start) AS exposure_start,
+       COALESCE(r.exposure_end, e.exposure_end) AS exposure_end,
+       COALESCE(r.quantity_time_hours, e.quantity_time_hours) AS quantity_time_hours,
+       COALESCE(r.calc_version, e.calc_version) AS calc_version,
+       COALESCE(r.known_at, e.known_at) AS known_at,
+       COALESCE(r.revision, 1) AS revision
+FROM excursion_lot_exposures e
+LEFT JOIN excursion_lot_exposure_revisions r
+  ON r.exposure_id=e.exposure_id
+ AND r.revision=(SELECT MAX(r2.revision)
+                 FROM excursion_lot_exposure_revisions r2
+                 WHERE r2.exposure_id=e.exposure_id);
+
+CREATE OR REPLACE VIEW v_business_impact_records_effective AS
+SELECT i.impact_id, i.excursion_id, i.lot_id, i.disposition_id,
+       i.impact_type,
+       COALESCE(r.amount_minor, i.amount_minor) AS amount_minor,
+       COALESCE(r.currency, i.currency) AS currency,
+       i.evidence_class, i.model_version,
+       COALESCE(r.assumptions_json, i.assumptions_json) AS assumptions_json,
+       COALESCE(r.cost_ref, i.cost_ref) AS cost_ref,
+       i.exposure_ref,
+       COALESCE(r.recorded_at, i.calculated_at) AS calculated_at,
+       COALESCE(r.revision, 1) AS revision
+FROM business_impact_records i
+LEFT JOIN business_impact_revisions r
+  ON r.impact_id=i.impact_id
+ AND r.revision=(SELECT MAX(r2.revision)
+                 FROM business_impact_revisions r2
+                 WHERE r2.impact_id=i.impact_id);
