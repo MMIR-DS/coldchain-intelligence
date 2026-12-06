@@ -9,15 +9,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     services:
-      mosquitto:
-        image: eclipse-mosquitto:2.0
-        ports:
-          - 1883:1883
-        options: >-
-          --health-cmd "mosquitto_sub -h localhost -t '$SYS/broker/version' -C 1 -W 5"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
       timescaledb:
         image: timescale/timescaledb:2.17.2-pg16
         env:
@@ -46,6 +37,19 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Start real Mosquitto broker
+        run: |
+          docker run -d --name coldchain-mosquitto -p 1883:1883 \
+            -v "$GITHUB_WORKSPACE/mosquitto/ci.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2.0
+          for i in {1..30}; do
+            if docker exec coldchain-mosquitto mosquitto_sub -h localhost -t '$SYS/broker/version' -C 1 -W 2; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs coldchain-mosquitto
+          exit 1
       - name: Wait for integration services
         run: |
           python - <<'PY'
