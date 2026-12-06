@@ -288,13 +288,13 @@ class IngestionService:
                     continue
                 try:
                     payload = item.get("payload") or {}
-                    record_type = payload.get("record_type", "sensor_reading")
+                    record_type = payload.get("record_type", "quarantine" if payload.get("quarantine") else "sensor_reading")
                     if record_type == "quarantine":
                         if int(payload.get("record_version", 1)) != 1:
                             raise ValueError(f"unsupported quarantine spool version: {payload.get('record_version')}")
                         self.db.quarantine(
                             reason=str(payload["reason"]),
-                            payload=payload.get("raw_payload"),
+                            payload=payload.get("raw_payload", payload.get("payload")),
                             msg_id=payload.get("msg_id"),
                             logical_identity=payload.get("logical_identity"),
                             rule_id=payload.get("rule_id"),
