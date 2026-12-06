@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Optional
+
+def _event_time(value: Any) -> datetime:
+    raw = str(value).strip().replace("Z", "+00:00")
+    parsed = datetime.fromisoformat(raw)
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +117,11 @@ class AlarmExcursionBridge:
         if rows:
             canonical = rows[0]
             eid = canonical["excursion_id"]
-            canonical_start = min(str(canonical["started_at"]), str(association_ts))
+            canonical_start = (
+                association_ts
+                if _event_time(association_ts) < _event_time(canonical["started_at"])
+                else str(canonical["started_at"])
+            )
             for duplicate in rows[1:]:
                 duplicate_id = duplicate["excursion_id"]
                 duplicate_links = db.query(
