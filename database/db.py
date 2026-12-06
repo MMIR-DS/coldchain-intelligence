@@ -805,13 +805,29 @@ class Database:
 
     def persist_accepted_reading(self, env: "SensorReadingEnvelope") -> bool:
         """
-        Single-transaction persist of raw (+ validated when not INVALID).
+        Single-transaction persist of identity ledger + raw (+ validated when not INVALID).
         Returns False only on unique-constraint duplicate.
         Other integrity errors propagate for retry/quarantine.
         """
         identity = env.logical_identity
+        canonical_payload = json.dumps(
+            identity_comparison_payload(env), sort_keys=True, separators=(",", ":")
+        )
         with self.connection() as conn:
             try:
+                # The durable identity ledger is intentionally outside telemetry
+                # retention. It preserves deduplication after raw hypertable pruning.
+                conn.execute(
+                    """
+                    INSERT INTO message_identity
+                    (logical_identity, device_id, boot_epoch, sequence_number, msg_id, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        identity, env.device_id, env.boot_epoch, env.sequence_number,
+                        env.msg_id, canonical_payload,
+                    ),
+                )
                 conn.execute(
                     """
                     INSERT INTO sensor_readings_raw
