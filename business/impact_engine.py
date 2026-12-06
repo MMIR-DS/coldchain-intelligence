@@ -373,7 +373,7 @@ class BusinessImpactEngine:
         rows = self.db.query(
             """
             SELECT exposure_start, exposure_end, quantity_exposed, zone_id, excursion_id, known_at
-            FROM excursion_lot_exposures
+            FROM v_excursion_lot_exposures_effective
             WHERE lot_id = ?
             ORDER BY exposure_start
             """,
@@ -387,7 +387,7 @@ class BusinessImpactEngine:
 
         impacts = self.db.query(
             """
-            SELECT amount_minor FROM business_impact_records
+            SELECT amount_minor FROM v_business_impact_records_effective
             WHERE lot_id = ? AND impact_type = 'EXPOSURE_VALUE'
             """,
             (lot_id,),
