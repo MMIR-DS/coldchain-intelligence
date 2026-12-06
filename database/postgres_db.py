@@ -646,7 +646,7 @@ class PostgresDatabase:
                             ),
                         )
                     if env.quality_status.value == "INVALID":
-                        # Raw evidence and quarantine disposition commit or roll back together.
+                        # Raw evidence and its quarantine disposition commit or roll back together.
                         cur.execute(
                             """
                             INSERT INTO message_quarantine
@@ -660,20 +660,21 @@ class PostgresDatabase:
                                 f"quality-status:{identity}",
                             ),
                         )
-                    else:
-                        cur.execute(
-                            """
-                            INSERT INTO alarm_eval_outbox
-                            (logical_identity, device_id, zone_id, event_timestamp, temperature,
-                             quality_status, boot_epoch, status, attempts, created_at, updated_at)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,'pending',0,NOW(),NOW())
-                            ON CONFLICT (logical_identity) DO NOTHING
-                            """,
-                            (
-                                identity, env.device_id, env.zone_id, env.event_timestamp,
-                                env.temperature, env.quality_status.value, env.boot_epoch,
-                            ),
-                        )
+                    # Preserve the quality status for AlarmEngine: INVALID data must
+                    # not create temperature alarms, but does create invalid_measurement.
+                    cur.execute(
+                        """
+                        INSERT INTO alarm_eval_outbox
+                        (logical_identity, device_id, zone_id, event_timestamp, temperature,
+                         quality_status, boot_epoch, status, attempts, created_at, updated_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,'pending',0,NOW(),NOW())
+                        ON CONFLICT (logical_identity) DO NOTHING
+                        """,
+                        (
+                            identity, env.device_id, env.zone_id, env.event_timestamp,
+                            env.temperature, env.quality_status.value, env.boot_epoch,
+                        ),
+                    )
                     return True
                 except psycopg2.IntegrityError as exc:
                     conn.rollback()
