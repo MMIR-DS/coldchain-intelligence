@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS message_quarantine (
     received_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     rejection_reason    TEXT NOT NULL,
     payload_json        TEXT,
-    rule_id             TEXT
+    rule_id             TEXT,
+    record_id           TEXT UNIQUE
 );
 
 -- Data quality events
