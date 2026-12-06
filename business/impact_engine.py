@@ -164,37 +164,137 @@ class BusinessImpactEngine:
         }
 
     def record_expected_loss(
-        self, *, excursion_id: str, lot_id: str, exposure_amount_minor: int
+        self, *, excursion_id: str, lot_id: str, exposure_amount_minor: int,
+        correction_reason: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Persist the effective expected-loss estimate.
+
+        The original impact row is immutable. Recalculations require an explicit
+        reason and append a revision to the same ledger used by exposure values.
+        Repeated requests with the same reason and values are idempotent.
+        """
         frac = self.expected_loss_fraction()
         amount = int(round(exposure_amount_minor * frac))
         impact_id = f"imp-exploss-{excursion_id}-{lot_id}"
-        self.db.execute(
-            """
-            INSERT INTO business_impact_records
-            (impact_id, excursion_id, lot_id, impact_type, amount_minor, currency,
-             evidence_class, model_version, assumptions_json)
-            VALUES (?, ?, ?, 'EXPECTED_LOSS', ?, ?, 'ESTIMATED', ?, ?)
-            ON CONFLICT (impact_id) DO NOTHING
-            """,
-            (
-                impact_id,
-                excursion_id,
-                lot_id,
-                amount,
-                self.base_currency,
-                MODEL_VERSION,
-                json.dumps({"expected_loss_fraction": frac, "currency": self.base_currency}),
-            ),
+        assumptions = json.dumps(
+            {"expected_loss_fraction": frac, "currency": self.base_currency},
+            sort_keys=True,
         )
+        base_rows = self.db.query(
+            "SELECT * FROM business_impact_records WHERE impact_id=?",
+            (impact_id,),
+        )
+        if not base_rows:
+            self.db.execute(
+                """
+                INSERT INTO business_impact_records
+                (impact_id, excursion_id, lot_id, impact_type, amount_minor, currency,
+                 evidence_class, model_version, assumptions_json)
+                VALUES (?, ?, ?, 'EXPECTED_LOSS', ?, ?, 'ESTIMATED', ?, ?)
+                ON CONFLICT (impact_id) DO NOTHING
+                """,
+                (
+                    impact_id, excursion_id, lot_id, amount, self.base_currency,
+                    MODEL_VERSION, assumptions,
+                ),
+            )
+        else:
+            effective_rows = self.db.query(
+                """
+                SELECT amount_minor, currency, assumptions_json, revision
+                FROM v_business_impact_records_effective
+                WHERE impact_id=?
+                """,
+                (impact_id,),
+            )
+            if not effective_rows:
+                raise RuntimeError(f"expected-loss ledger row disappeared: {impact_id}")
+            current = dict(effective_rows[0])
+            same_value = (
+                int(current["amount_minor"]) == amount
+                and str(current["currency"]) == self.base_currency
+                and json.loads(current["assumptions_json"] or "{}") == json.loads(assumptions)
+            )
+            if not same_value:
+                reason = (correction_reason or "").strip()
+                if not reason:
+                    raise ValueError(
+                        f"expected-loss recalculation mismatch for {impact_id}; "
+                        "pass correction_reason to append a versioned correction"
+                    )
+                versions = [dict(v) for v in self.db.query(
+                    """
+                    SELECT * FROM business_impact_revisions
+                    WHERE impact_id=? ORDER BY revision DESC
+                    """,
+                    (impact_id,),
+                )]
+                matched = next(
+                    (
+                        v for v in versions
+                        if str(v["correction_reason"]) == reason
+                        and int(v["amount_minor"]) == amount
+                        and json.loads(v["assumptions_json"] or "{}") == json.loads(assumptions)
+                        and str(v["currency"]) == self.base_currency
+                    ),
+                    None,
+                )
+                if matched is None:
+                    revision = max([int(current["revision"])] + [
+                        int(v["revision"]) for v in versions
+                    ]) + 1
+                    revision_id = f"{impact_id}-r{revision}"
+                    self.db.execute(
+                        """
+                        INSERT INTO business_impact_revisions
+                        (revision_id, impact_id, revision, amount_minor, currency,
+                         assumptions_json, cost_ref, correction_reason)
+                        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+                        """,
+                        (
+                            revision_id, impact_id, revision, amount, self.base_currency,
+                            assumptions, reason,
+                        ),
+                    )
+                else:
+                    revision = int(matched["revision"])
+                    revision_id = matched["revision_id"]
+            else:
+                revision = int(current["revision"])
+                revision_id = None
+
+        effective_rows = self.db.query(
+            """
+            SELECT impact_id, impact_type, amount_minor, currency, evidence_class,
+                   model_version, assumptions_json, revision
+            FROM v_business_impact_records_effective
+            WHERE impact_id=?
+            """,
+            (impact_id,),
+        )
+        if not effective_rows:
+            raise RuntimeError(f"expected-loss ledger row was not persisted: {impact_id}")
+        stored = dict(effective_rows[0])
+        revision_rows = self.db.query(
+            """
+            SELECT revision_id, correction_reason
+            FROM business_impact_revisions
+            WHERE impact_id=? AND revision=?
+            """,
+            (impact_id, int(stored["revision"])),
+        )
+        revision_row = dict(revision_rows[0]) if revision_rows else {}
         return {
-            "impact_id": impact_id,
-            "impact_type": "EXPECTED_LOSS",
-            "amount_minor": amount,
-            "display": format_minor(amount, self.base_currency),
-            "currency": self.base_currency,
-            "evidence_class": "ESTIMATED",
-            "model_version": MODEL_VERSION,
+            "impact_id": stored["impact_id"],
+            "impact_revision": int(stored["revision"]),
+            "impact_revision_id": revision_row.get("revision_id"),
+            "impact_type": stored["impact_type"],
+            "amount_minor": int(stored["amount_minor"]),
+            "display": format_minor(int(stored["amount_minor"]), stored["currency"]),
+            "currency": stored["currency"],
+            "evidence_class": stored["evidence_class"],
+            "model_version": stored["model_version"],
+            "correction_reason": revision_row.get("correction_reason"),
         }
 
     def record_actual_loss_from_disposition(

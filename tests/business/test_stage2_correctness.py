@@ -234,3 +234,80 @@ def test_excursion_close_counter_requires_one_affected_row():
     assert bridge._finalize_excursion(
         RacingDatabase(), "exc-race", "2026-11-05T10:00:00Z"
     ) is False
+
+
+def test_expected_loss_corrections_are_append_only_and_return_effective_value(tmp_path):
+    db = _db(tmp_path, "expected_loss_corrections")
+    db.execute(
+        """INSERT INTO excursion_events
+           (excursion_id, zone_id, started_at, severity, status)
+           VALUES ('exc-expected', 'zone-1', '2026-11-05T09:00:00Z', 'high', 'closed')"""
+    )
+    impact = BusinessImpactEngine(db)
+
+    original = impact.record_expected_loss(
+        excursion_id="exc-expected",
+        lot_id="LOT-001",
+        exposure_amount_minor=10_000,
+    )
+    assert original["amount_minor"] == 1_500
+    assert original["impact_revision"] == 1
+
+    with pytest.raises(ValueError, match="correction_reason"):
+        impact.record_expected_loss(
+            excursion_id="exc-expected",
+            lot_id="LOT-001",
+            exposure_amount_minor=14_000,
+        )
+
+    corrected = impact.record_expected_loss(
+        excursion_id="exc-expected",
+        lot_id="LOT-001",
+        exposure_amount_minor=14_000,
+        correction_reason="Exposure value corrected from confirmed inventory",
+    )
+    assert corrected["amount_minor"] == 2_100
+    assert corrected["impact_revision"] == 2
+    repeated = impact.record_expected_loss(
+        excursion_id="exc-expected",
+        lot_id="LOT-001",
+        exposure_amount_minor=14_000,
+        correction_reason="Exposure value corrected from confirmed inventory",
+    )
+    assert repeated["amount_minor"] == corrected["amount_minor"]
+    assert repeated["impact_revision"] == corrected["impact_revision"]
+
+    second = impact.record_expected_loss(
+        excursion_id="exc-expected",
+        lot_id="LOT-001",
+        exposure_amount_minor=12_000,
+        correction_reason="Finance updated the expected-loss basis",
+    )
+    assert second["amount_minor"] == 1_800
+    assert second["impact_revision"] == 3
+
+    revisions = db.query(
+        "SELECT * FROM business_impact_revisions WHERE impact_id=? ORDER BY revision",
+        (original["impact_id"],),
+    )
+    assert len(revisions) == 2
+    effective = db.query(
+        """
+        SELECT amount_minor, revision
+        FROM v_business_impact_records_effective
+        WHERE impact_id=?
+        """,
+        (original["impact_id"],),
+    )[0]
+    assert int(effective["amount_minor"]) == second["amount_minor"] == 1_800
+    assert int(effective["revision"]) == 3
+
+    summary = BusinessKPIService(db).product_impact_summary()
+    expected = next(row for row in summary["impact_by_type"] if row["impact_type"] == "EXPECTED_LOSS")
+    assert int(expected["total_minor"]) == 1_800
+
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        db.execute(
+            "UPDATE business_impact_revisions SET correction_reason='rewritten' WHERE revision_id=?",
+            (revisions[0]["revision_id"],),
+        )
