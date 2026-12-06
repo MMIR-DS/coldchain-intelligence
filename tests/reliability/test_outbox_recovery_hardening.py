@@ -255,25 +255,52 @@ def test_unlinked_open_with_active_alarm_restored(tmp_path):
     assert len(links) >= 1
 
 
-def test_stale_orphan_closed(tmp_path):
+def test_stale_orphan_closed_only_with_event_time_and_finalizes_exposure(tmp_path):
     cfg, db, eng = _fresh(tmp_path, "st")
-    # Manually insert open excursion with no links and no active alarms
+    alarm_key = "zone1-sensor-a:high_temperature"
     db.execute(
         """
         INSERT INTO excursion_events
         (excursion_id, zone_id, started_at, ended_at, severity, source_alarm_key, status)
-        VALUES ('exc-stale', 'zone-1', '2026-11-05T09:00:00Z', NULL, 'high', 'x', 'open')
-        """
+        VALUES ('exc-stale', 'zone-1', '2026-11-05T09:00:00Z', NULL, 'high', ?, 'open')
+        """,
+        (alarm_key,),
     )
     proc = LifecycleOutboxProcessor(db, eng.excursion_bridge)
     classes = proc.classify_unlinked_open_excursions()
     assert any(c["classification"] == "STALE_ORPHAN" for c in classes)
+
+    # Without a clear-event timestamp, recovery must leave the excursion open.
     stats = proc.reconcile_unlinked_open_excursions()
-    assert stats["closed"] >= 1
-    st = db.query(
-        "SELECT status FROM excursion_events WHERE excursion_id='exc-stale'"
-    )[0]["status"]
-    assert st == "closed"
+    assert stats["closed"] == 0
+    row = db.query(
+        "SELECT status, ended_at FROM excursion_events WHERE excursion_id='exc-stale'"
+    )[0]
+    assert row["status"] == "open"
+    assert row["ended_at"] is None
+
+    # A durable clear event provides the authoritative event-time boundary.
+    db.execute(
+        """
+        INSERT INTO alarm_lifecycle_outbox
+        (event_id, idempotency_key, alarm_key, device_id, zone_id, condition,
+         event_type, occurred_at, status)
+        VALUES ('evt-clear-stale', 'evt-clear-stale', ?, 'zone1-sensor-a',
+                'zone-1', 'high_temperature', 'cleared',
+                '2026-11-05T10:00:00Z', 'PROCESSED')
+        """,
+        (alarm_key,),
+    )
+    stats = proc.reconcile_unlinked_open_excursions()
+    assert stats["closed"] == 1
+    row = db.query(
+        "SELECT status, ended_at FROM excursion_events WHERE excursion_id='exc-stale'"
+    )[0]
+    assert row["status"] == "closed"
+    assert str(row["ended_at"]).startswith("2026-11-05T10:00:00")
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM business_automation_failures WHERE stage='unlinked_orphan_missing_event_ts'"
+    )[0]["n"] == 1
 
 
 def test_restart_after_stuck_processing(tmp_path):

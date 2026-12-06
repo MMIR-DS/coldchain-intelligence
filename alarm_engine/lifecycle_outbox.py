@@ -456,31 +456,13 @@ class LifecycleOutboxProcessor:
                             logger.error("restore link failed %s: %s", eid, exc)
                 continue
             if cls == "STALE_ORPHAN":
-                # Close only this classified orphan, with transactional safety guards.
+                # All orphan closure goes through the bridge's authoritative
+                # event-time finalizer, including exposure correlation and impact
+                # persistence. Never close with this processor's wall clock.
                 if self.bridge:
                     try:
-                        self.db.execute(
-                            """
-                            UPDATE excursion_events
-                            SET ended_at=COALESCE(ended_at, ?), status='closed'
-                            WHERE excursion_id=? AND status='open'
-                              AND NOT EXISTS (
-                                SELECT 1 FROM excursion_alarm_links
-                                WHERE excursion_id=? AND active=1
-                              )
-                              AND NOT EXISTS (
-                                SELECT 1 FROM alarm_state
-                                WHERE zone_id=? AND state IN ('active','acknowledged')
-                                  AND condition IN ('high_temperature','low_temperature')
-                              )
-                              AND NOT EXISTS (
-                                SELECT 1 FROM alarm_lifecycle_outbox
-                                WHERE zone_id=? AND status IN ('PENDING','RETRYABLE_FAILED','PROCESSING')
-                              )
-                            """,
-                            (_iso(self.now_fn()), eid, eid, zone, zone),
-                        )
-                        counts["closed"] += 1
+                        if self.bridge.finalize_unlinked_orphan(eid, zone_id=zone):
+                            counts["closed"] += 1
                     except Exception as exc:
-                        logger.error("stale orphan close failed %s: %s", eid, exc)
+                        logger.error("stale orphan finalization failed %s: %s", eid, exc)
         return counts

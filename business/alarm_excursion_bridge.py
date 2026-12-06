@@ -322,6 +322,76 @@ class AlarmExcursionBridge:
                 logger.exception("Could not persist exposure automation failure")
         return True
 
+    def finalize_unlinked_orphan(self, excursion_id: str, *, zone_id: Optional[str] = None) -> bool:
+        """Finalize one unlinked orphan only when event-time evidence proves its end.
+
+        This is the safe recovery path for an excursion whose alarm-link rows were
+        lost. It never substitutes process wall-clock time for a clear-event time.
+        """
+        rows = self.db.query(
+            "SELECT zone_id, source_alarm_key FROM excursion_events WHERE excursion_id=? AND status='open'",
+            (excursion_id,),
+        )
+        if not rows:
+            return False
+        row = rows[0]
+        zone = zone_id or row["zone_id"]
+        source_alarm_key = row["source_alarm_key"]
+
+        active_links = self.db.query(
+            "SELECT COUNT(*) AS c FROM excursion_alarm_links WHERE excursion_id=? AND active=1",
+            (excursion_id,),
+        )
+        active_alarms = self.db.query(
+            """SELECT COUNT(*) AS c FROM alarm_state
+               WHERE zone_id=? AND state IN ('active','acknowledged')
+                 AND condition IN ('high_temperature','low_temperature')""",
+            (zone,),
+        )
+        pending = self.db.query(
+            """SELECT COUNT(*) AS c FROM alarm_lifecycle_outbox
+               WHERE zone_id=? AND status IN ('PENDING','RETRYABLE_FAILED','PROCESSING')""",
+            (zone,),
+        )
+        if int(active_links[0]["c"]) or int(active_alarms[0]["c"]) or int(pending[0]["c"]):
+            return False
+
+        timestamps = self.db.query(
+            """SELECT cleared_at AS event_ts FROM excursion_alarm_links
+               WHERE excursion_id=? AND cleared_at IS NOT NULL""",
+            (excursion_id,),
+        )
+        event_times = [str(r["event_ts"]) for r in timestamps if r["event_ts"]]
+        if source_alarm_key:
+            state_times = self.db.query(
+                """SELECT cleared_at AS event_ts FROM alarm_state
+                   WHERE alarm_key=? AND cleared_at IS NOT NULL""",
+                (source_alarm_key,),
+            )
+            outbox_times = self.db.query(
+                """SELECT occurred_at AS event_ts FROM alarm_lifecycle_outbox
+                   WHERE alarm_key=? AND event_type='cleared'""",
+                (source_alarm_key,),
+            )
+            event_times.extend(str(r["event_ts"]) for r in state_times if r["event_ts"])
+            event_times.extend(str(r["event_ts"]) for r in outbox_times if r["event_ts"])
+
+        if not event_times:
+            self.record_transition_failure(
+                stage="unlinked_orphan_missing_event_ts",
+                alarm_key=str(source_alarm_key or ""),
+                zone_id=zone,
+                event_ts="",
+                error=(
+                    f"Cannot safely finalize unlinked excursion {excursion_id}: "
+                    "no authoritative clear-event timestamp"
+                ),
+            )
+            return False
+
+        close_ts = max(event_times, key=_event_time)
+        return self._finalize_excursion(self.db, excursion_id, close_ts)
+
     def reconcile_orphan_excursions(self, *, event_ts: Optional[str] = None) -> int:
         """Close proven stale excursions using the last authoritative event time."""
         open_rows = self.db.query(
