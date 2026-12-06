@@ -48,21 +48,22 @@ jobs:
         run: pip install -r requirements.txt
       - name: Wait for integration services
         run: |
-          for i in {1..30}; do
-            pg_isready -h 127.0.0.1 -p 5432 -U coldchain -d coldchain && break
-            sleep 2
-          done
           python - <<'PY'
-          import socket, time
-          deadline = time.time() + 60
+          import os, socket, time
+          import psycopg2
+          deadline = time.time() + 90
+          dsn = os.environ["COLDCHAIN_DB_URL"]
           while time.time() < deadline:
               try:
-                  socket.create_connection(("127.0.0.1", 1883), timeout=2).close()
+                  with psycopg2.connect(dsn, connect_timeout=3):
+                      pass
+                  with socket.create_connection((os.environ["MQTT_HOST"], int(os.environ["MQTT_PORT"])), timeout=3):
+                      pass
                   break
-              except OSError:
+              except Exception:
                   time.sleep(2)
           else:
-              raise SystemExit("Mosquitto did not become ready")
+              raise SystemExit("TimescaleDB and Mosquitto did not become ready")
           PY
       - name: Shell script hygiene
         run: |
