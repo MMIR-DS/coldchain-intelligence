@@ -45,9 +45,9 @@ def test_retention_is_dry_run_by_default_and_preserves_audit_rows(tmp_path, monk
         )
     db.execute(
         """INSERT INTO data_quality_events
-           (device_id,zone_id,event_timestamp,rule_id,severity,reason_code)
-           VALUES ('zone1-sensor-a','zone-1',?,'late','medium','old_quality')""",
-        (old,),
+           (device_id,zone_id,event_timestamp,detection_timestamp,rule_id,severity,reason_code)
+           VALUES ('zone1-sensor-a','zone-1',?,?,'late','medium','old_quality')""",
+        (old, old),
     )
     db.execute(
         """INSERT INTO message_quarantine
@@ -81,6 +81,12 @@ def test_retention_is_dry_run_by_default_and_preserves_audit_rows(tmp_path, monk
            VALUES ('{}','done',?,?), ('{}','failed',?,?)""",
         (old, old, old, old),
     )
+    db.execute(
+        """INSERT INTO notification_escalations
+           (notification_id,outbox_id,payload_json,failure_reason,status,created_at)
+           VALUES ('retained-escalation',0,'{}','smtp_failed','failed',?)""",
+        (old,),
+    )
 
     now = datetime(2026, 12, 6, tzinfo=timezone.utc)
     dry = run_retention(db, apply=False, now=now)
@@ -97,6 +103,7 @@ def test_retention_is_dry_run_by_default_and_preserves_audit_rows(tmp_path, monk
     assert db.query("SELECT status FROM notification_outbox")[0]["status"] == "failed"
     assert db.query("SELECT status FROM alarm_eval_outbox")[0]["status"] == "pending"
     assert db.query("SELECT status FROM ingestion_retry_queue")[0]["status"] == "failed"
+    assert db.query("SELECT COUNT(*) AS n FROM notification_escalations")[0]["n"] == 1
 
 
 def test_gateway_retention_deletes_only_old_published_rows(tmp_path):
