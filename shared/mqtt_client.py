@@ -60,8 +60,15 @@ class PahoMqttClient:
         self._callback_failure_details: list[str] = []
         self._consecutive_callback_failures = 0
         self._reconnects_triggered = 0
+        self._callback_failure_threshold = max(
+            1, int(__import__("os").environ.get("COLDCHAIN_MQTT_CALLBACK_FAILURE_THRESHOLD", "5"))
+        )
+        self._recovery_in_progress = False
+        self._shutdown = threading.Event()
+        self._callback_recovered = threading.Event()
 
     def connect(self) -> None:
+        self._shutdown.clear()
         host = self.config.mqtt_host
         port = self.config.mqtt_port
         logger.info("Connecting to MQTT %s:%s", host, port)
@@ -71,7 +78,8 @@ class PahoMqttClient:
             raise ConnectionError(f"MQTT connect timeout to {host}:{port}")
 
     def disconnect(self) -> None:
-        # Documented paho order: disconnect then loop_stop
+        # Stop any application recovery worker before shutting down the Paho loop.
+        self._shutdown.set()
         try:
             self.client.disconnect()
         finally:
@@ -146,6 +154,7 @@ class PahoMqttClient:
                 try:
                     cb(msg.topic, msg.payload)
                 except Exception:
+                    trigger_recovery = False
                     with self._lock:
                         self._callback_failures += 1
                         self._consecutive_callback_failures += 1
@@ -153,18 +162,32 @@ class PahoMqttClient:
                         self._callback_failure_details.append(detail)
                         if len(self._callback_failure_details) > 100:
                             self._callback_failure_details.pop(0)
+                        if (
+                            self._consecutive_callback_failures >= self._callback_failure_threshold
+                            and not self._recovery_in_progress
+                        ):
+                            self._recovery_in_progress = True
+                            self._reconnects_triggered += 1
+                            trigger_recovery = True
                     logger.exception(
                         "Subscriber error on %s; leaving QoS message unacknowledged",
                         msg.topic,
                     )
-                    # Do not reconnect a healthy broker because application work
-                    # (for example, a database write) failed. Reconnect storms amplify
-                    # downstream outages and do not repair the failing dependency.
-                    # Leave the QoS message unacknowledged; the broker can redeliver
-                    # it after a genuine transport/session recovery.
+                    # A persistent QoS session does not necessarily redeliver an
+                    # unacknowledged message while this same connection stays alive.
+                    # After a bounded failure threshold, a single supervised worker
+                    # reconnects with exponential backoff. This avoids per-message
+                    # reconnect storms while making the pending delivery recoverable.
+                    if trigger_recovery:
+                        threading.Thread(
+                            target=self._recover_stalled_consumer,
+                            name="mqtt-callback-recovery",
+                            daemon=True,
+                        ).start()
                     return
                 with self._lock:
                     self._consecutive_callback_failures = 0
+                self._callback_recovered.set()
 
         if not matched:
             logger.warning("Received MQTT message for unmatched topic %s", msg.topic)
@@ -178,6 +201,33 @@ class PahoMqttClient:
                     msg.topic,
                     rc,
                 )
+
+    def _recover_stalled_consumer(self) -> None:
+        """Reconnect once per failure episode until an unacked delivery succeeds."""
+        delay = 1
+        while not self._shutdown.is_set():
+            self._callback_recovered.clear()
+            try:
+                # Force a new MQTT session transport while retaining clean_session=False.
+                # The broker can then redeliver QoS 1 messages that were not ACKed.
+                self.client.disconnect()
+                if self._shutdown.wait(delay):
+                    break
+                rc = self.client.reconnect()
+                if rc == self._mqtt.MQTT_ERR_SUCCESS and self._connected.wait(timeout=15):
+                    if self._callback_recovered.wait(timeout=15):
+                        with self._lock:
+                            self._consecutive_callback_failures = 0
+                            self._recovery_in_progress = False
+                        logger.info("MQTT consumer recovered after callback failure")
+                        return
+                else:
+                    logger.warning("MQTT callback recovery did not reconnect; retrying")
+            except Exception:
+                logger.exception("MQTT callback recovery attempt failed")
+            delay = min(120, delay * 2)
+        with self._lock:
+            self._recovery_in_progress = False
 
     @staticmethod
     def _topic_matches(topic_filter: str, topic: str) -> bool:
