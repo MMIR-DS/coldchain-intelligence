@@ -155,9 +155,9 @@ Full formulas: `docs/kpi_dictionary/kpi_dictionary.md`.
 | `--require-integration` fails without Postgres URL | **Verified** |
 | Virtual Zigbee | **Simulated** (by design) |
 | In-process bus | **Simulated** MQTT |
-| PostgreSQL/Timescale + Mosquitto simulator path | **Live smoke-tested in Docker** |
-| Paho MQTT transport | **Live smoke-tested in Docker** |
-| Docker Compose stack | **Present; requires Docker Desktop on your host** |
+| PostgreSQL/Timescale backend | **Live integration-tested in CI** (schema, hypertable, deduplication, atomic invalid quarantine) |
+| Paho MQTT transport | **Live Mosquitto integration-tested in CI** (QoS 1 failure handling and persistent-session recovery) |
+| Combined simulator → Mosquitto → TimescaleDB Compose path | **Not yet covered end-to-end by CI; run the documented host acceptance procedure** |
 | Grafana 3 dashboards + datasource | **Present; live render needs Docker** |
 | n8n Postgres outbox + Mailpit workflow | **Template only** — needs credentials; not auto-runnable |
 
@@ -169,7 +169,7 @@ Test report: `docs/test_reports/reliability_test_report.md` (see `pytest` output
 
 1. No physical hardware or real Zigbee RF/mesh.
 2. Local default path uses SQLite + in-process bus.
-3. Full Mosquitto + Timescale + Grafana + n8n path needs Docker on a developer machine.
+3. The full Mosquitto + Timescale + Grafana + n8n Compose stack still needs a developer-machine run; CI exercises the broker and database integrations separately, not the complete stack or Grafana/n8n UI.
 4. MQTT QoS 1 PUBACK means the broker accepted the message, not that ingestion committed it. The MQTT subscriber uses manual acknowledgments: it ACKs after processing succeeds or after a durable retry-queue/local-spool write. If both recovery writes fail, the message remains unacknowledged for broker redelivery through its persistent session. The gateway buffer itself is still cleared on broker PUBACK, so this depends on broker persistence and is not an exactly-once or unconditional end-to-end guarantee.
 5. Thermal model is simplified (noise + exponential door-open style excursions (base fixed at fault start)), not a full building physics model.
 6. Not certified for regulated pharmaceutical cold-chain use.
