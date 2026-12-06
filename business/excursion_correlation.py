@@ -11,6 +11,12 @@ from business.inventory_engine import InventoryEngine, _parse_ts, _norm_ts
 CALC_VERSION = "excursion-exposure-1.1"
 
 
+def _same_optional_ts(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    return _parse_ts(left) == _parse_ts(right)
+
+
 class ExcursionCorrelationService:
     def __init__(self, db: Any) -> None:
         self.db = db
@@ -184,7 +190,7 @@ class ExcursionCorrelationService:
                     or _parse_ts(old["exposure_start"]) != _parse_ts(ex["started_at"])
                     or _parse_ts(old["exposure_end"]) != _parse_ts(exposure_end_s)
                     or str(old["calc_version"]) != str(CALC_VERSION)
-                    or (_parse_ts(old.get("known_at")) != _parse_ts(normalized_known_at))
+                    or (not _same_optional_ts(old.get("known_at"), normalized_known_at))
                 )
                 if mismatched:
                     if not (correction_reason or "").strip():
@@ -203,7 +209,7 @@ class ExcursionCorrelationService:
                         and _parse_ts(v["exposure_start"]) == _parse_ts(ex["started_at"])
                         and _parse_ts(v["exposure_end"]) == _parse_ts(exposure_end_s)
                         and str(v["calc_version"]) == str(CALC_VERSION)
-                        and _parse_ts(v.get("known_at")) == _parse_ts(normalized_known_at)), None)
+                        and _same_optional_ts(v.get("known_at"), normalized_known_at)), None)
                     if matched:
                         exposure_revision = int(matched["revision"])
                         revision_id = matched["revision_id"]
