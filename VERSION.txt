@@ -11,7 +11,7 @@ Engineering milestones
 - Stage 1: ingestion reliability, quarantine replay, MQTT retry-storm prevention, and live-service integration coverage.
 - Stage 2: excursion merge lineage, event-time recovery, append-only exposure/impact corrections, device liveness separation, and identity collision metrics.
 - Stage 3: late-replay policy, dry-run-first retention, bounded Grafana historical queries, notification escalation template, and container hardening.
-- Follow-up corrective PRs are tracked independently; do not treat this file as proof that an open PR has passed CI.
+- Audit follow-up remediations merged 2026-12-07: EXPECTED_LOSS append-only corrections, supervised MQTT callback recovery, durable cross-backend identity deduplication after raw retention, event-time orphan finalization, opt-in scheduled retention, pinned dependencies/base image, and per-run CI evidence artifacts.
 
 Current verification evidence
 - The GitHub Actions run attached to the relevant commit is authoritative.
