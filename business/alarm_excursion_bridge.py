@@ -22,7 +22,7 @@ class AlarmExcursionBridge:
         if not hasattr(db, "execute") or not hasattr(db, "query"):
             raise RuntimeError(
                 "AlarmExcursionBridge requires a backend with execute/query "
-                "(SQLite Database). PostgreSQL business bridge is not supported."
+                "Apply the backend's business schema before constructing the bridge."
             )
         self.db = db
         self._ensure_link_table()
@@ -161,13 +161,18 @@ class AlarmExcursionBridge:
                     "DELETE FROM excursion_alarm_links WHERE excursion_id=?",
                     (duplicate_id,),
                 )
+                merge_end = (
+                    association_ts
+                    if _event_time(association_ts) >= _event_time(duplicate["started_at"])
+                    else str(duplicate["started_at"])
+                )
                 db.execute(
                     """
                     UPDATE excursion_events
                     SET status='merged', ended_at=COALESCE(ended_at, ?), merged_into=?
                     WHERE excursion_id=? AND status='open'
                     """,
-                    (association_ts, eid, duplicate_id),
+                    (merge_end, eid, duplicate_id),
                 )
             db.execute(
                 """
