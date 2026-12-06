@@ -251,16 +251,18 @@ class PostgresDatabase:
         msg_id: Optional[str] = None,
         logical_identity: Optional[str] = None,
         rule_id: Optional[str] = None,
+        record_id: Optional[str] = None,
     ) -> None:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO message_quarantine
-                    (msg_id, logical_identity, rejection_reason, payload_json, rule_id)
-                    VALUES (%s,%s,%s,%s,%s)
+                    (msg_id, logical_identity, rejection_reason, payload_json, rule_id, record_id)
+                    VALUES (%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT (record_id) DO NOTHING
                     """,
-                    (msg_id, logical_identity, reason, payload, rule_id),
+                    (msg_id, logical_identity, reason, payload, rule_id, record_id),
                 )
 
     def record_quality_event(
@@ -643,19 +645,35 @@ class PostgresDatabase:
                                 env.quality_status.value,
                             ),
                         )
-                    cur.execute(
-                        """
-                        INSERT INTO alarm_eval_outbox
-                        (logical_identity, device_id, zone_id, event_timestamp, temperature,
-                         quality_status, boot_epoch, status, attempts, created_at, updated_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,'pending',0,NOW(),NOW())
-                        ON CONFLICT (logical_identity) DO NOTHING
-                        """,
-                        (
-                            identity, env.device_id, env.zone_id, env.event_timestamp,
-                            env.temperature, env.quality_status.value, env.boot_epoch,
-                        ),
-                    )
+                    if env.quality_status.value == "INVALID":
+                        # Raw evidence and quarantine disposition commit or roll back together.
+                        cur.execute(
+                            """
+                            INSERT INTO message_quarantine
+                            (msg_id, logical_identity, rejection_reason, payload_json, rule_id, record_id)
+                            VALUES (%s,%s,%s,%s,%s,%s)
+                            ON CONFLICT (record_id) DO NOTHING
+                            """,
+                            (
+                                env.msg_id, identity, "quality_status_invalid",
+                                json.dumps(env.to_dict()), "quality_status",
+                                f"quality-status:{identity}",
+                            ),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO alarm_eval_outbox
+                            (logical_identity, device_id, zone_id, event_timestamp, temperature,
+                             quality_status, boot_epoch, status, attempts, created_at, updated_at)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,'pending',0,NOW(),NOW())
+                            ON CONFLICT (logical_identity) DO NOTHING
+                            """,
+                            (
+                                identity, env.device_id, env.zone_id, env.event_timestamp,
+                                env.temperature, env.quality_status.value, env.boot_epoch,
+                            ),
+                        )
                     return True
                 except psycopg2.IntegrityError as exc:
                     conn.rollback()
