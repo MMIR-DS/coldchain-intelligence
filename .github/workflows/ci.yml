@@ -70,7 +70,7 @@ jobs:
           bash -n scripts/*.sh
           ! grep -nE '^EOF$|/home/workdir' scripts/*.sh || (echo 'Stray heredoc or workdir path in scripts' && exit 1)
       - name: Unit and reliability tests
-        run: python -m pytest tests/unit tests/reliability tests/business -v --tb=short
+        run: python -m pytest tests/ --ignore=tests/integration -v --tb=short
       - name: Mandatory Mosquitto and TimescaleDB integration tests
         run: python -m pytest tests/integration/ -v --tb=short
       - name: Local demo smoke
