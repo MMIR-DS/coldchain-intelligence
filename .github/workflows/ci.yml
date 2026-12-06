@@ -80,6 +80,9 @@ jobs:
       - name: Local demo smoke
         env:
           COLDCHAIN_DATA: ${{ runner.temp }}/coldchain-ci-data
+          COLDCHAIN_DB: ${{ runner.temp }}/coldchain-ci-data/coldchain.db
+          COLDCHAIN_DB_URL: ""
+          USE_INPROCESS_BUS: "true"
         run: |
           python scripts/run_demo.py --duration 60 --interval 2 --seed 42 --delay-on 8
           python -c "import json, os; p=os.path.join(os.environ['COLDCHAIN_DATA'], 'demo_report.json'); r=json.load(open(p, encoding='utf-8')); assert r['identity_in_db'], 'demo identity missing from DB'; a=r['kpis']['alarm_performance']; assert a['true_positives'] == 3 and a['false_positives'] == 0 and a['false_negatives'] == 0, a"
