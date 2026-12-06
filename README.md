@@ -236,7 +236,7 @@ SQLite deletion is performed in bounded batches. On TimescaleDB, expired raw/val
 
 The following are intentionally **not** automatically pruned: pending or failed work, active gateway messages, `message_identity` (deduplication history), alarm lifecycle outbox, notification escalation records, ground truth, inventory movements, dispositions, impact/exposure records, correction revisions, and automation-failure records. These records support recovery, auditability, or business-history integrity. Failed spool files are retained until their explicit failed-file retention period; redrive remains a separate operator action.
 
-The runner is manual by default. If you schedule it externally, use a maintenance window, preserve backups, and monitor the report; no scheduler is enabled by this repository.
+The runner remains dry-run by default. The opt-in Compose maintenance profile schedules daily dry runs after a configurable initial delay. Scheduled deletions require RETENTION_APPLY_ENABLED=true; review a manual dry run and preserve a restorable backup first. The durable message_identity ledger is not pruned; see docs/identity_retention.md for the upgrade boundary and deduplication contract.
 
 ## Notification retries and escalation
 
