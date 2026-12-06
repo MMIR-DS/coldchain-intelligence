@@ -41,6 +41,31 @@ def test_postgres_persists_valid_reading_and_deduplicates(db):
     assert db.persist_accepted_reading(env) is False
 
 
+def test_postgres_identity_dedup_survives_raw_retention_and_detects_collision(db):
+    env = make_env()
+    assert db.persist_accepted_reading(env) is True
+    db.execute("DELETE FROM sensor_readings_raw WHERE logical_identity=?", (env.logical_identity,))
+    db.execute("DELETE FROM sensor_readings_validated WHERE logical_identity=?", (env.logical_identity,))
+
+    # A replay after raw-data retention remains a duplicate due to message_identity.
+    assert db.persist_accepted_reading(env) is False
+    identity = db.query(
+        "SELECT payload_json FROM message_identity WHERE logical_identity=?",
+        (env.logical_identity,),
+    )[0]
+    assert identity["payload_json"] is not None
+
+    changed = env.to_dict()
+    changed["temperature"] = float(env.temperature) + 1.0
+    collision = SensorReadingEnvelope.from_dict(changed)
+    assert collision.logical_identity == env.logical_identity
+    assert db.persist_accepted_reading(collision) is False
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM message_quarantine WHERE logical_identity=? AND rejection_reason='identity_collision'",
+        (env.logical_identity,),
+    )[0]["n"] == 1
+
+
 def test_postgres_invalid_reading_and_quarantine_commit_together(db):
     env = make_env(880002, "INVALID")
     assert db.persist_accepted_reading(env) is True

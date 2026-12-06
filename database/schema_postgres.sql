@@ -50,8 +50,16 @@ CREATE TABLE IF NOT EXISTS message_identity (
     boot_epoch       BIGINT NOT NULL,
     sequence_number  INTEGER NOT NULL,
     first_seen_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    msg_id           TEXT
+    msg_id           TEXT,
+    payload_json     JSONB
 );
+ALTER TABLE message_identity ADD COLUMN IF NOT EXISTS payload_json JSONB;
+-- Backfill fingerprints while the corresponding raw payload is still retained.
+UPDATE message_identity i
+SET payload_json = r.payload_json
+FROM sensor_readings_raw r
+WHERE i.logical_identity = r.logical_identity
+  AND i.payload_json IS NULL;
 
 -- Raw readings (hypertable on event_timestamp)
 
