@@ -163,9 +163,22 @@ Full formulas: `docs/kpi_dictionary/kpi_dictionary.md`.
 | Retention | **Dry-run-first SQLite / TimescaleDB maintenance runner; protected audit/business records** |
 | Container hardening | **Non-root image, healthcheck, restricted Compose simulator; image build tested in CI** |
 
-Test report: `docs/test_reports/reliability_test_report.md` (see `pytest` output / VERSION.txt).
+Historical test snapshot: `docs/test_reports/reliability_test_report.md`. For current counts, use the machine-readable `ci-evidence` artifact attached to each GitHub Actions run; static version files do not carry mutable test totals.
 
 ---
+
+## Scheduled retention maintenance
+
+The retention runner remains dry-run by default. An optional Compose maintenance service can execute it daily without coupling it to the simulator:
+
+```bash
+docker compose --profile maintenance up -d retention-maintenance
+docker compose logs -f retention-maintenance
+```
+
+By default, the service waits 24 hours before its first run and performs scheduled **dry runs**. To permit scheduled deletion, set `RETENTION_APPLY_ENABLED=true` in `.env` before starting the service. Review a manual dry run (`python scripts/retention_maintenance.py`), confirm the retention windows, and preserve a restorable backup before enabling apply mode. The service is opt-in and is not started by the default Compose profile.
+
+Set `RETENTION_INITIAL_DELAY_SECONDS` and `RETENTION_INTERVAL_SECONDS` to change the initial delay and recurring interval. Stop the service with `docker compose --profile maintenance stop retention-maintenance`.
 
 ## Limitations (explicit)
 

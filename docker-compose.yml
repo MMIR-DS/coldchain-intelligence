@@ -116,6 +116,37 @@ services:
     profiles:
       - demo
 
+  retention-maintenance:
+    build: .
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: ["python", "scripts/retention_scheduler.py"]
+    environment:
+      USE_INPROCESS_BUS: "true"
+      COLDCHAIN_DB_URL: postgresql://coldchain:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@timescaledb:5432/coldchain
+      COLDCHAIN_DATA: /data
+      COLDCHAIN_SPOOL: /data/ingestion_spool
+      COLDCHAIN_DB: /data/coldchain.db
+      GATEWAY_BUFFER: /data/gateway_buffer.db
+      RETENTION_APPLY_ENABLED: ${RETENTION_APPLY_ENABLED:-false}
+      RETENTION_INITIAL_DELAY_SECONDS: ${RETENTION_INITIAL_DELAY_SECONDS:-86400}
+      RETENTION_INTERVAL_SECONDS: ${RETENTION_INTERVAL_SECONDS:-86400}
+    volumes:
+      - spool_data:/data
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles:
+      - maintenance
+
 volumes:
   mosquitto_data:
   ts_data:

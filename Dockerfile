@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -11,10 +11,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Dependencies are declared once in requirements.txt; psycopg2-binary avoids
+# Install the complete, CI-verified dependency lock. psycopg2-binary avoids
 # compiling PostgreSQL client libraries in the runtime image.
-COPY requirements.txt .
-RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
+COPY requirements.lock .
+RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.lock
 
 RUN groupadd --gid 10001 coldchain \
     && useradd --uid 10001 --gid coldchain --no-create-home --shell /usr/sbin/nologin coldchain \

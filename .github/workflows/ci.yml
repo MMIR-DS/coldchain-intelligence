@@ -36,7 +36,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.lock
+      - name: Verify dependency consistency
+        run: python -m pip check
       - name: Start real Mosquitto broker
         run: |
           docker run -d --name coldchain-mosquitto -p 1883:1883 \
@@ -79,9 +81,20 @@ jobs:
           test "$(docker image inspect coldchain-intelligence:ci --format '{{.Config.User}}')" = "10001:10001"
           docker image inspect coldchain-intelligence:ci --format '{{json .Config.Healthcheck}}' | grep -q 'healthcheck.py'
       - name: Unit and reliability tests
-        run: python -m pytest tests/ --ignore=tests/integration -v --tb=short
+        run: python -m pytest tests/ --ignore=tests/integration -v --tb=short --junitxml=unit-results.xml
       - name: Mandatory Mosquitto and TimescaleDB integration tests
-        run: python -m pytest tests/integration/ -v --tb=short
+        run: python -m pytest tests/integration/ -v --tb=short --junitxml=integration-results.xml
+      - name: Generate per-run CI evidence summary
+        if: always()
+        run: |
+          python scripts/write_ci_evidence.py --unit unit-results.xml --integration integration-results.xml --output ci-evidence.json
+      - name: Upload per-run CI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-evidence-${{ github.run_number }}
+          path: ci-evidence.json
+          if-no-files-found: warn
       - name: Local demo smoke
         env:
           COLDCHAIN_DATA: ${{ runner.temp }}/coldchain-ci-data
