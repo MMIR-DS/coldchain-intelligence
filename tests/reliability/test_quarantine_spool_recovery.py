@@ -58,7 +58,7 @@ def test_quarantine_spool_replays_as_quarantine_not_sensor_reading(tmp_path, mon
     assert db.count_quarantine() == 1
 
 
-def test_invalid_reading_quarantine_is_atomic_and_not_alarm_queued(tmp_path):
+def test_invalid_reading_quarantine_is_atomic_and_routes_quality_alarm(tmp_path):
     _, db, service = make_env(tmp_path)
     data = dict(EXAMPLE_VALID)
     data["msg_id"] = "invalid-atomic-test"
@@ -70,10 +70,12 @@ def test_invalid_reading_quarantine_is_atomic_and_not_alarm_queued(tmp_path):
     assert db.count_raw() == 1
     assert db.count_validated() == 0
     assert db.count_quarantine() == 1
-    assert db.query(
-        "SELECT COUNT(*) AS n FROM alarm_eval_outbox WHERE logical_identity=?",
+    outbox = db.query(
+        "SELECT quality_status FROM alarm_eval_outbox WHERE logical_identity=?",
         (env.logical_identity,),
-    )[0]["n"] == 0
+    )
+    assert len(outbox) == 1
+    assert outbox[0]["quality_status"] == "INVALID"
 
 
 def test_invalid_reading_quarantine_failure_rolls_back_raw_row(tmp_path):
