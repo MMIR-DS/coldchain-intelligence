@@ -9,6 +9,7 @@ import uuid
 
 import pytest
 
+from business import AlarmExcursionBridge
 from database.postgres_db import PostgresDatabase
 from shared.config import AppConfig
 from shared.message_envelope import EXAMPLE_VALID, SensorReadingEnvelope
@@ -169,3 +170,76 @@ def test_postgres_stage2_correction_ledgers_are_installed(db):
     )
     assert rows[0]["exposure_revisions"] is not None
     assert rows[0]["impact_revisions"] is not None
+
+
+def test_postgres_overlapping_zone_excursions_merge_and_backdate(db):
+    bridge = AlarmExcursionBridge(db)
+    zone = f"pg-stage2-zone-{uuid.uuid4().hex[:8]}"
+    first = f"pg-stage2-exc-a-{uuid.uuid4().hex}"
+    second = f"pg-stage2-exc-b-{uuid.uuid4().hex}"
+    db.execute(
+        """INSERT INTO excursion_events
+           (excursion_id, zone_id, started_at, severity, source_alarm_key, status)
+           VALUES (?, ?, ?, 'high', ?, 'open')""",
+        (first, zone, "2026-11-05T10:00:05Z", "sensor-a:high_temperature"),
+    )
+    db.execute(
+        """INSERT INTO excursion_events
+           (excursion_id, zone_id, started_at, severity, source_alarm_key, status)
+           VALUES (?, ?, ?, 'high', ?, 'open')""",
+        (second, zone, "2026-11-05T10:00:10Z", "sensor-b:high_temperature"),
+    )
+    db.execute(
+        """INSERT INTO excursion_alarm_links
+           (excursion_id, alarm_key, active, linked_at)
+           VALUES (?, ?, 1, ?)""",
+        (second, "sensor-b:high_temperature", "2026-11-05T10:00:10Z"),
+    )
+    result = bridge.on_alarm_activated(
+        alarm_key="sensor-c:high_temperature",
+        zone_id=zone,
+        event_ts="2026-11-05T10:00:20Z",
+        pending_since="2026-11-05T10:00:00Z",
+    )
+    assert result == first
+    open_rows = db.query(
+        "SELECT excursion_id, started_at FROM excursion_events WHERE zone_id=? AND status='open'",
+        (zone,),
+    )
+    assert len(open_rows) == 1
+    assert open_rows[0]["excursion_id"] == first
+    assert "10:00:00" in str(open_rows[0]["started_at"])
+    merged = db.query(
+        "SELECT status, merged_into FROM excursion_events WHERE excursion_id=?",
+        (second,),
+    )[0]
+    assert merged["status"] == "merged"
+    assert merged["merged_into"] == first
+    moved = db.query(
+        "SELECT active FROM excursion_alarm_links WHERE excursion_id=? AND alarm_key=?",
+        (first, "sensor-b:high_temperature"),
+    )
+    assert moved and moved[0]["active"] == 1
+
+
+def test_postgres_orphan_excursion_closes_at_last_clear_event_time(db):
+    bridge = AlarmExcursionBridge(db)
+    zone = f"pg-stage2-recovery-{uuid.uuid4().hex[:8]}"
+    alarm = f"sensor-{uuid.uuid4().hex[:6]}:high_temperature"
+    eid = bridge.on_alarm_activated(
+        alarm_key=alarm,
+        zone_id=zone,
+        event_ts="2026-11-05T09:00:00Z",
+    )
+    db.execute(
+        """UPDATE excursion_alarm_links SET active=0, cleared_at=?
+           WHERE excursion_id=? AND alarm_key=?""",
+        ("2026-11-05T09:45:00Z", eid, alarm),
+    )
+    assert bridge.reconcile_orphan_excursions() >= 1
+    row = db.query(
+        "SELECT status, ended_at::text AS ended_at FROM excursion_events WHERE excursion_id=?",
+        (eid,),
+    )[0]
+    assert row["status"] == "closed"
+    assert "09:45:00" in row["ended_at"]
