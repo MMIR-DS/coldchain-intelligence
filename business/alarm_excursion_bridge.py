@@ -35,6 +35,10 @@ class AlarmExcursionBridge:
             )
             """
         )
+        # SQLite-first migration: retain merged excursions as auditable tombstones.
+        columns = {row["name"] for row in self.db.query("PRAGMA table_info(excursion_events)")}
+        if "merged_into" not in columns:
+            self.db.execute("ALTER TABLE excursion_events ADD COLUMN merged_into TEXT")
 
     def _ensure_automation_failures(self) -> None:
         self.db.execute(
@@ -92,43 +96,84 @@ class AlarmExcursionBridge:
             return ""
 
         association_ts = pending_since or event_ts
-        existing_link = db.query(
-            """
-            SELECT l.excursion_id FROM excursion_alarm_links l
-            JOIN excursion_events e ON e.excursion_id = l.excursion_id
-            WHERE l.alarm_key=? AND l.active=1 AND e.zone_id=? AND e.status='open'
-            """,
-            (alarm_key, zone_id),
-        )
-        if existing_link:
-            return existing_link[0]["excursion_id"]
-
+        # An open zone excursion is a zone-level interval, not a per-sensor row.
+        # Merge legacy overlapping/open duplicates instead of making lifecycle events
+        # permanently retryable because more than one candidate exists.
         rows = db.query(
             """
             SELECT * FROM excursion_events
             WHERE zone_id = ? AND status = 'open'
-              AND started_at <= ?
-              AND (ended_at IS NULL OR ended_at >= ?)
-            ORDER BY started_at DESC
+            ORDER BY started_at ASC, excursion_id ASC
             """,
-            (zone_id, association_ts, association_ts),
+            (zone_id,),
         )
-        if len(rows) > 1:
-            raise ValueError(
-                f"ambiguous excursion association for {alarm_key} at {association_ts}"
+        if rows:
+            canonical = rows[0]
+            eid = canonical["excursion_id"]
+            canonical_start = min(str(canonical["started_at"]), str(association_ts))
+            for duplicate in rows[1:]:
+                duplicate_id = duplicate["excursion_id"]
+                duplicate_links = db.query(
+                    "SELECT * FROM excursion_alarm_links WHERE excursion_id=?",
+                    (duplicate_id,),
+                )
+                for link in duplicate_links:
+                    prior = db.query(
+                        "SELECT * FROM excursion_alarm_links WHERE excursion_id=? AND alarm_key=?",
+                        (eid, link["alarm_key"]),
+                    )
+                    if prior:
+                        if int(link["active"] or 0) == 1:
+                            db.execute(
+                                """
+                                UPDATE excursion_alarm_links
+                                SET active=1, cleared_at=NULL,
+                                    linked_at=CASE
+                                      WHEN linked_at IS NULL OR linked_at > ? THEN ?
+                                      ELSE linked_at END
+                                WHERE excursion_id=? AND alarm_key=?
+                                """,
+                                (link["linked_at"] or association_ts, link["linked_at"] or association_ts,
+                                 eid, link["alarm_key"]),
+                            )
+                    else:
+                        db.execute(
+                            """
+                            INSERT INTO excursion_alarm_links
+                            (excursion_id, alarm_key, active, linked_at, cleared_at)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (eid, link["alarm_key"], link["active"], link["linked_at"], link["cleared_at"]),
+                        )
+                # Keep the original row for audit/FK history; it is no longer active.
+                db.execute(
+                    "DELETE FROM excursion_alarm_links WHERE excursion_id=?",
+                    (duplicate_id,),
+                )
+                db.execute(
+                    """
+                    UPDATE excursion_events
+                    SET status='merged', ended_at=COALESCE(ended_at, ?), merged_into=?
+                    WHERE excursion_id=? AND status='open'
+                    """,
+                    (association_ts, eid, duplicate_id),
+                )
+            db.execute(
+                """
+                UPDATE excursion_events SET started_at=?
+                WHERE excursion_id=? AND status='open' AND started_at>?
+                """,
+                (canonical_start, eid, canonical_start),
             )
-        if len(rows) == 1:
-            eid = rows[0]["excursion_id"]
         else:
             eid = f"exc-{uuid.uuid4().hex}"
-            started_at = association_ts
             db.execute(
                 """
                 INSERT INTO excursion_events
                 (excursion_id, zone_id, started_at, ended_at, severity, source_alarm_key, status)
                 VALUES (?, ?, ?, NULL, ?, ?, 'open')
                 """,
-                (eid, zone_id, started_at, severity, alarm_key),
+                (eid, zone_id, association_ts, severity, alarm_key),
             )
         db.execute(
             """
