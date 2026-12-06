@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS excursion_events (
     status          TEXT NOT NULL DEFAULT 'open',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE excursion_events ADD COLUMN IF NOT EXISTS merged_into TEXT;
 
 CREATE TABLE IF NOT EXISTS excursion_lot_exposures (
     exposure_id         TEXT PRIMARY KEY,
@@ -250,3 +251,80 @@ DROP TRIGGER IF EXISTS trg_cost_history_immutable ON product_cost_history;
 CREATE TRIGGER trg_cost_history_immutable
 BEFORE UPDATE OR DELETE ON product_cost_history
 FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+-- Append-only correction versions. Original rows remain immutable and authoritative
+-- until a reviewer explicitly selects a later revision.
+CREATE TABLE IF NOT EXISTS excursion_lot_exposure_revisions (
+    revision_id         TEXT PRIMARY KEY,
+    exposure_id         TEXT NOT NULL REFERENCES excursion_lot_exposures(exposure_id),
+    revision            INTEGER NOT NULL,
+    quantity_exposed    DOUBLE PRECISION NOT NULL,
+    unit                TEXT NOT NULL,
+    exposure_start      TIMESTAMPTZ NOT NULL,
+    exposure_end        TIMESTAMPTZ NOT NULL,
+    quantity_time_hours DOUBLE PRECISION NOT NULL,
+    calc_version        TEXT NOT NULL,
+    known_at            TIMESTAMPTZ,
+    correction_reason   TEXT NOT NULL,
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(exposure_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS business_impact_revisions (
+    revision_id         TEXT PRIMARY KEY,
+    impact_id           TEXT NOT NULL REFERENCES business_impact_records(impact_id),
+    revision            INTEGER NOT NULL,
+    amount_minor        BIGINT NOT NULL,
+    currency            TEXT NOT NULL DEFAULT 'USD' CHECK (currency='USD'),
+    assumptions_json    TEXT,
+    cost_ref            TEXT,
+    correction_reason   TEXT NOT NULL,
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(impact_id, revision)
+);
+
+DROP TRIGGER IF EXISTS trg_exposure_revisions_immutable ON excursion_lot_exposure_revisions;
+CREATE TRIGGER trg_exposure_revisions_immutable
+BEFORE UPDATE OR DELETE ON excursion_lot_exposure_revisions
+FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+DROP TRIGGER IF EXISTS trg_impact_revisions_immutable ON business_impact_revisions;
+CREATE TRIGGER trg_impact_revisions_immutable
+BEFORE UPDATE OR DELETE ON business_impact_revisions
+FOR EACH ROW EXECUTE FUNCTION reject_business_mutation();
+
+-- Effective read models select the latest append-only correction without rewriting base rows.
+CREATE OR REPLACE VIEW v_excursion_lot_exposures_effective AS
+SELECT e.exposure_id, e.excursion_id, e.lot_id, e.zone_id,
+       COALESCE(r.quantity_exposed, e.quantity_exposed) AS quantity_exposed,
+       COALESCE(r.unit, e.unit) AS unit,
+       COALESCE(r.exposure_start, e.exposure_start) AS exposure_start,
+       COALESCE(r.exposure_end, e.exposure_end) AS exposure_end,
+       COALESCE(r.quantity_time_hours, e.quantity_time_hours) AS quantity_time_hours,
+       COALESCE(r.calc_version, e.calc_version) AS calc_version,
+       CASE WHEN r.revision IS NOT NULL THEN r.known_at ELSE e.known_at END AS known_at,
+       COALESCE(r.revision, 1) AS revision
+FROM excursion_lot_exposures e
+LEFT JOIN excursion_lot_exposure_revisions r
+  ON r.exposure_id=e.exposure_id
+ AND r.revision=(SELECT MAX(r2.revision)
+                 FROM excursion_lot_exposure_revisions r2
+                 WHERE r2.exposure_id=e.exposure_id);
+
+CREATE OR REPLACE VIEW v_business_impact_records_effective AS
+SELECT i.impact_id, i.excursion_id, i.lot_id, i.disposition_id,
+       i.impact_type,
+       COALESCE(r.amount_minor, i.amount_minor) AS amount_minor,
+       COALESCE(r.currency, i.currency) AS currency,
+       i.evidence_class, i.model_version,
+       COALESCE(r.assumptions_json, i.assumptions_json) AS assumptions_json,
+       COALESCE(r.cost_ref, i.cost_ref) AS cost_ref,
+       i.exposure_ref,
+       COALESCE(r.recorded_at, i.calculated_at) AS calculated_at,
+       COALESCE(r.revision, 1) AS revision
+FROM business_impact_records i
+LEFT JOIN business_impact_revisions r
+  ON r.impact_id=i.impact_id
+ AND r.revision=(SELECT MAX(r2.revision)
+                 FROM business_impact_revisions r2
+                 WHERE r2.impact_id=i.impact_id);

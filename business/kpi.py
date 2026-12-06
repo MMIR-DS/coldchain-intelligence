@@ -10,7 +10,7 @@ KPI_CATALOG = {
     "exposure_value": {
         "definition": "Inventory value exposed during excursions (per impact records)",
         "grain": "lot × excursion",
-        "numerator": "SUM(amount_minor) WHERE impact_type=EXPOSURE_VALUE",
+        "numerator": "SUM(amount_minor) WHERE impact_type=EXPOSURE_VALUE (latest correction revision)",
         "denominator": None,
         "unit": "minor currency units",
         "limitations": "Gross sum may double-count overlaps; use unique_lot_exposure_value for unique",
@@ -66,7 +66,7 @@ class BusinessKPIService:
             """
             SELECT impact_type, evidence_class, currency,
                    SUM(amount_minor) AS total_minor, COUNT(*) AS n
-            FROM business_impact_records
+            FROM v_business_impact_records_effective
             GROUP BY impact_type, evidence_class, currency
             """
         )
@@ -78,12 +78,12 @@ class BusinessKPIService:
         gross_exposure_minor = sum(int(r["total_minor"]) for r in exposure_rows)
         lot_rows = self.db.query(
             """
-            SELECT DISTINCT lot_id FROM business_impact_records
+            SELECT DISTINCT lot_id FROM v_business_impact_records_effective
             WHERE impact_type='EXPOSURE_VALUE' AND lot_id IS NOT NULL
             """
         )
         exposure_intervals = self.db.query(
-            "SELECT exposure_end FROM excursion_lot_exposures"
+            "SELECT exposure_end FROM v_excursion_lot_exposures_effective"
         )
         if exposure_intervals:
             as_of = max(str(r["exposure_end"]) for r in exposure_intervals)
@@ -108,7 +108,7 @@ class BusinessKPIService:
         verified_actual = self.db.query(
             """
             SELECT COALESCE(SUM(i.amount_minor), 0) AS total_minor, COUNT(*) AS n
-            FROM business_impact_records i
+            FROM v_business_impact_records_effective i
             JOIN loss_verifications v ON v.disposition_id = i.disposition_id
             WHERE i.impact_type = 'ACTUAL_LOSS'
             """
@@ -116,7 +116,7 @@ class BusinessKPIService:
         unverified_actual = self.db.query(
             """
             SELECT COALESCE(SUM(i.amount_minor), 0) AS total_minor, COUNT(*) AS n
-            FROM business_impact_records i
+            FROM v_business_impact_records_effective i
             LEFT JOIN loss_verifications v ON v.disposition_id = i.disposition_id
             WHERE i.impact_type = 'ACTUAL_LOSS' AND v.disposition_id IS NULL
             """
@@ -155,7 +155,7 @@ class BusinessKPIService:
         }
 
     def excursion_ops_summary(self) -> Dict[str, Any]:
-        exc = self.db.query("SELECT COUNT(*) AS c FROM excursion_events")
+        exc = self.db.query("SELECT COUNT(*) AS c FROM excursion_events WHERE status <> 'merged'")
         open_c = self.db.query(
             "SELECT COUNT(*) AS c FROM excursion_events WHERE status='open'"
         )

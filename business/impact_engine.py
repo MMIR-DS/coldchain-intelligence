@@ -57,7 +57,8 @@ class BusinessImpactEngine:
         return float(json.loads(rows[0]["params_json"]).get("expected_loss_fraction", 0.15))
 
     def record_exposure_value(
-        self, *, excursion_id: str, lot_id: str, quantity: float, as_of: str
+        self, *, excursion_id: str, lot_id: str, quantity: float, as_of: str,
+        correction_reason: Optional[str] = None,
     ) -> Dict[str, Any]:
         lot = self.db.query("SELECT product_id FROM product_lots WHERE lot_id = ?", (lot_id,))
         if not lot:
@@ -68,15 +69,68 @@ class BusinessImpactEngine:
             raise ValueError("cannot value negative inventory quantity")
         amount = mul_qty_cost(quantity, cost)
         impact_id = f"imp-expval-{excursion_id}-{lot_id}"
+        assumptions = json.dumps({
+            "unit_cost_minor": cost,
+            "quantity": quantity,
+            "currency": self.base_currency,
+        }, sort_keys=True)
         existing = self.db.query(
-            "SELECT amount_minor, assumptions_json FROM business_impact_records WHERE impact_id=?",
+            "SELECT amount_minor, assumptions_json, cost_ref FROM business_impact_records WHERE impact_id=?",
             (impact_id,),
         )
-        if existing and int(existing[0]["amount_minor"]) != int(amount):
-            raise ValueError(
-                f"exposure impact recalculation mismatch for {impact_id}; "
-                "stored result is preserved"
+        if existing:
+            try:
+                prior_assumptions = json.loads(existing[0]["assumptions_json"] or "{}")
+            except (TypeError, ValueError):
+                prior_assumptions = {}
+            mismatch = (
+                int(existing[0]["amount_minor"]) != int(amount)
+                or prior_assumptions != json.loads(assumptions)
+                or str(existing[0]["cost_ref"] or "") != f"cost@{as_of}"
             )
+            if mismatch:
+                if not (correction_reason or "").strip():
+                    raise ValueError(
+                        f"exposure impact recalculation mismatch for {impact_id}; "
+                        "pass correction_reason to append a versioned correction"
+                    )
+                versions = [dict(v) for v in self.db.query(
+                    "SELECT * FROM business_impact_revisions WHERE impact_id=? ORDER BY revision DESC",
+                    (impact_id,),
+                )]
+                matched = next((v for v in versions
+                    if str(v["correction_reason"]) == correction_reason.strip()
+                    and int(v["amount_minor"]) == int(amount)
+                    and str(v["assumptions_json"] or "") == assumptions
+                    and str(v.get("cost_ref") or "") == f"cost@{as_of}"), None)
+                if matched:
+                    revision = int(matched["revision"])
+                    revision_id = matched["revision_id"]
+                else:
+                    revision = max([1] + [int(v["revision"]) for v in versions]) + 1
+                    revision_id = f"{impact_id}-r{revision}"
+                    self.db.execute(
+                        """
+                        INSERT INTO business_impact_revisions
+                        (revision_id, impact_id, revision, amount_minor, currency,
+                         assumptions_json, cost_ref, correction_reason)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (revision_id, impact_id, revision, amount, self.base_currency,
+                         assumptions, f"cost@{as_of}", correction_reason.strip()),
+                    )
+                return {
+                    "impact_id": impact_id,
+                    "impact_revision": revision,
+                    "impact_revision_id": revision_id,
+                    "impact_type": "EXPOSURE_VALUE",
+                    "amount_minor": amount,
+                    "display": format_minor(amount, self.base_currency),
+                    "currency": self.base_currency,
+                    "evidence_class": "OBSERVED",
+                    "model_version": MODEL_VERSION,
+                    "correction_reason": correction_reason.strip(),
+                }
         self.db.execute(
             """
             INSERT INTO business_impact_records
@@ -92,13 +146,15 @@ class BusinessImpactEngine:
                 amount,
                 self.base_currency,
                 MODEL_VERSION,
-                json.dumps({"unit_cost_minor": cost, "quantity": quantity, "currency": self.base_currency}),
+                assumptions,
                 f"cost@{as_of}",
                 f"qty={quantity}",
             ),
         )
         return {
             "impact_id": impact_id,
+            "impact_revision": 1,
+            "impact_revision_id": None,
             "impact_type": "EXPOSURE_VALUE",
             "amount_minor": amount,
             "display": format_minor(amount, self.base_currency),
@@ -317,7 +373,7 @@ class BusinessImpactEngine:
         rows = self.db.query(
             """
             SELECT exposure_start, exposure_end, quantity_exposed, zone_id, excursion_id, known_at
-            FROM excursion_lot_exposures
+            FROM v_excursion_lot_exposures_effective
             WHERE lot_id = ?
             ORDER BY exposure_start
             """,
@@ -331,7 +387,7 @@ class BusinessImpactEngine:
 
         impacts = self.db.query(
             """
-            SELECT amount_minor FROM business_impact_records
+            SELECT amount_minor FROM v_business_impact_records_effective
             WHERE lot_id = ? AND impact_type = 'EXPOSURE_VALUE'
             """,
             (lot_id,),

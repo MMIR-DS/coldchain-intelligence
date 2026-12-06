@@ -11,6 +11,12 @@ from business.inventory_engine import InventoryEngine, _parse_ts, _norm_ts
 CALC_VERSION = "excursion-exposure-1.1"
 
 
+def _same_optional_ts(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    return _parse_ts(left) == _parse_ts(right)
+
+
 class ExcursionCorrelationService:
     def __init__(self, db: Any) -> None:
         self.db = db
@@ -103,6 +109,7 @@ class ExcursionCorrelationService:
         *,
         as_of: Optional[str] = None,
         known_at: Optional[str] = None,
+        correction_reason: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         rows = self.db.query(
             "SELECT * FROM excursion_events WHERE excursion_id = ?", (excursion_id,)
@@ -172,46 +179,83 @@ class ExcursionCorrelationService:
                 "SELECT * FROM excursion_lot_exposures WHERE exposure_id=?",
                 (exposure_id,),
             )
+            exposure_revision = 1
+            revision_id = None
+            normalized_known_at = _norm_ts(known_at) if known_at else None
             if existing:
                 old = dict(existing[0])
                 mismatched = (
                     abs(float(old["quantity_exposed"]) - float(peak_qty)) > 1e-9
                     or abs(float(old["quantity_time_hours"]) - float(total_qty_time)) > 1e-9
-                    or str(old["exposure_end"]) != str(exposure_end_s)
+                    or _parse_ts(old["exposure_start"]) != _parse_ts(ex["started_at"])
+                    or _parse_ts(old["exposure_end"]) != _parse_ts(exposure_end_s)
                     or str(old["calc_version"]) != str(CALC_VERSION)
+                    or (not _same_optional_ts(old.get("known_at"), normalized_known_at))
                 )
                 if mismatched:
-                    raise ValueError(
-                        f"exposure recalculation mismatch for {exposure_id}; "
-                        "stored result is preserved and must be corrected as a new version"
+                    if not (correction_reason or "").strip():
+                        raise ValueError(
+                            f"exposure recalculation mismatch for {exposure_id}; "
+                            "pass correction_reason to append a versioned correction"
+                        )
+                    versions = [dict(v) for v in self.db.query(
+                        "SELECT * FROM excursion_lot_exposure_revisions WHERE exposure_id=? ORDER BY revision DESC",
+                        (exposure_id,),
+                    )]
+                    matched = next((v for v in versions
+                        if str(v["correction_reason"]) == correction_reason.strip()
+                        and abs(float(v["quantity_exposed"]) - float(peak_qty)) <= 1e-9
+                        and abs(float(v["quantity_time_hours"]) - float(total_qty_time)) <= 1e-9
+                        and _parse_ts(v["exposure_start"]) == _parse_ts(ex["started_at"])
+                        and _parse_ts(v["exposure_end"]) == _parse_ts(exposure_end_s)
+                        and str(v["calc_version"]) == str(CALC_VERSION)
+                        and _same_optional_ts(v.get("known_at"), normalized_known_at)), None)
+                    if matched:
+                        exposure_revision = int(matched["revision"])
+                        revision_id = matched["revision_id"]
+                    else:
+                        exposure_revision = max([1] + [int(v["revision"]) for v in versions]) + 1
+                        revision_id = f"{exposure_id}-r{exposure_revision}"
+                        self.db.execute(
+                            """
+                            INSERT INTO excursion_lot_exposure_revisions
+                            (revision_id, exposure_id, revision, quantity_exposed, unit,
+                             exposure_start, exposure_end, quantity_time_hours, calc_version,
+                             known_at, correction_reason)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (revision_id, exposure_id, exposure_revision, peak_qty, base_unit,
+                             ex["started_at"], exposure_end_s, total_qty_time, CALC_VERSION,
+                             normalized_known_at, correction_reason.strip()),
+                        )
+                else:
+                    versions = self.db.query(
+                        "SELECT MAX(revision) AS max_revision FROM excursion_lot_exposure_revisions WHERE exposure_id=?",
+                        (exposure_id,),
                     )
-            self.db.execute(
-                """
-                INSERT INTO excursion_lot_exposures
-                (exposure_id, excursion_id, lot_id, zone_id, quantity_exposed, unit,
-                 exposure_start, exposure_end, quantity_time_hours, calc_version, known_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (exposure_id) DO NOTHING
-                """,
-                (
-                    exposure_id,
-                    excursion_id,
-                    lot_id,
-                    zone_id,
-                    peak_qty,
-                    base_unit,
-                    ex["started_at"],
-                    exposure_end_s,
-                    total_qty_time,
-                    CALC_VERSION,
-                    _norm_ts(known_at) if known_at else None,
-                ),
-            )
+                    exposure_revision = max(1, int(versions[0]["max_revision"] or 1))
+            else:
+                self.db.execute(
+                    """
+                    INSERT INTO excursion_lot_exposures
+                    (exposure_id, excursion_id, lot_id, zone_id, quantity_exposed, unit,
+                     exposure_start, exposure_end, quantity_time_hours, calc_version, known_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (exposure_id) DO NOTHING
+                    """,
+                    (
+                        exposure_id, excursion_id, lot_id, zone_id, peak_qty, base_unit,
+                        ex["started_at"], exposure_end_s, total_qty_time, CALC_VERSION,
+                        normalized_known_at,
+                    ),
+                )
 
             rule = self._product_rule_for_lot(lot_id, ex["started_at"])
             results.append(
                 {
                     "exposure_id": exposure_id,
+                    "exposure_revision": exposure_revision,
+                    "exposure_revision_id": revision_id,
                     "lot_id": lot_id,
                     "zone_id": zone_id,
                     "quantity_exposed": peak_qty,

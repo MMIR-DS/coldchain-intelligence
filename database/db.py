@@ -271,35 +271,30 @@ class Database:
                         json.dumps(env.to_dict()),
                     ),
                 )
-                # Update device status
+                # Liveness is event-time based and independent of the sequence watermark.
+                event_ts = env.event_timestamp.isoformat().replace("+00:00", "Z")
                 conn.execute(
                     """
                     UPDATE device_status SET
                         available=1,
-                        last_seen=?,
-                        battery_level=?,
-                        lqi=?,
-                        boot_epoch=?,
-                        last_sequence=?,
+                        last_seen=CASE WHEN last_seen IS NULL OR last_seen < ? THEN ? ELSE last_seen END,
                         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                     WHERE device_id=?
-                      AND (
-                        boot_epoch IS NULL
-                        OR boot_epoch < ?
-                        OR (boot_epoch=? AND COALESCE(last_sequence,-1)<=?)
-                      )
                     """,
-                    (
-                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
-                        env.battery_level,
-                        env.lqi,
-                        env.boot_epoch,
-                        env.sequence_number,
-                        env.device_id,
-                        env.boot_epoch,
-                        env.boot_epoch,
-                        env.sequence_number,
-                    ),
+                    (event_ts, event_ts, env.device_id),
+                )
+                # Device metadata/sequence watermark only follows monotonic boot+sequence.
+                conn.execute(
+                    """
+                    UPDATE device_status SET
+                        battery_level=?, lqi=?, boot_epoch=?, last_sequence=?,
+                        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE device_id=?
+                      AND (boot_epoch IS NULL OR boot_epoch < ?
+                           OR (boot_epoch=? AND COALESCE(last_sequence,-1)<=?))
+                    """,
+                    (env.battery_level, env.lqi, env.boot_epoch, env.sequence_number,
+                     env.device_id, env.boot_epoch, env.boot_epoch, env.sequence_number),
                 )
                 return True
             except sqlite3.IntegrityError as exc:
@@ -677,6 +672,7 @@ class Database:
                 "messages_rejected",
                 "duplicates",
                 "processing_failures",
+                "identity_collisions",
             ):
                 conn.execute(
                     f"UPDATE ingestion_metrics SET {field} = {field} + 1 WHERE bucket_start=?",
@@ -829,38 +825,30 @@ class Database:
                     ),
                 )
                 # last_seen only advances (late data must not regress stale detection)
+                event_ts = env.event_timestamp.isoformat().replace("+00:00", "Z")
+                # A valid late-arriving event still proves the device was seen at event time.
                 conn.execute(
                     """
                     UPDATE device_status SET
                         available=1,
-                        last_seen=CASE
-                            WHEN last_seen IS NULL OR last_seen < ? THEN ?
-                            ELSE last_seen
-                        END,
-                        battery_level=?,
-                        lqi=?,
-                        boot_epoch=?,
-                        last_sequence=?,
+                        last_seen=CASE WHEN last_seen IS NULL OR last_seen < ? THEN ? ELSE last_seen END,
                         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                     WHERE device_id=?
-                      AND (
-                        boot_epoch IS NULL
-                        OR boot_epoch < ?
-                        OR (boot_epoch=? AND COALESCE(last_sequence,-1)<=?)
-                      )
                     """,
-                    (
-                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
-                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
-                        env.battery_level,
-                        env.lqi,
-                        env.boot_epoch,
-                        env.sequence_number,
-                        env.device_id,
-                        env.boot_epoch,
-                        env.boot_epoch,
-                        env.sequence_number,
-                    ),
+                    (event_ts, event_ts, env.device_id),
+                )
+                # Do not let an old boot epoch or lower sequence roll device metadata back.
+                conn.execute(
+                    """
+                    UPDATE device_status SET
+                        battery_level=?, lqi=?, boot_epoch=?, last_sequence=?,
+                        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE device_id=?
+                      AND (boot_epoch IS NULL OR boot_epoch < ?
+                           OR (boot_epoch=? AND COALESCE(last_sequence,-1)<=?))
+                    """,
+                    (env.battery_level, env.lqi, env.boot_epoch, env.sequence_number,
+                     env.device_id, env.boot_epoch, env.boot_epoch, env.sequence_number),
                 )
                 if env.quality_status.value != "INVALID":
                     conn.execute(
