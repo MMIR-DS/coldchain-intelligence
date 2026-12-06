@@ -26,36 +26,57 @@ def test_paho_subscriber_stays_connected_during_application_callback_failures():
     cfg.mqtt_host = HOST
     cfg.mqtt_port = int(os.getenv("MQTT_PORT", "1883"))
     topic = f"coldchain/ci/{uuid.uuid4().hex}"
-    received = 0
+    fail_mode = {"enabled": True}
+    failures = 0
+    delivered = set()
     lock = threading.Lock()
-    done = threading.Event()
+    recovered = threading.Event()
 
-    def failing_callback(_topic, _payload):
-        nonlocal received
+    def callback(_topic, payload):
+        nonlocal failures
         with lock:
-            received += 1
-            if received >= 40:
-                done.set()
-        raise RuntimeError("simulated downstream persistence failure")
+            if fail_mode["enabled"]:
+                failures += 1
+                raise RuntimeError("simulated downstream persistence failure")
+            delivered.add(payload.decode())
+            if len(delivered) == 40:
+                recovered.set()
 
     subscriber = PahoMqttClient(cfg, role=f"ci-{uuid.uuid4().hex[:8]}")
-    subscriber.subscribe(topic, failing_callback)
     publisher = mqtt.Client(
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
         client_id=f"ci-pub-{uuid.uuid4().hex[:8]}",
     )
     try:
+        subscriber.subscribe(topic, callback)
         subscriber.connect()
         publisher.connect(HOST, cfg.mqtt_port, keepalive=30)
         publisher.loop_start()
         for i in range(40):
             info = publisher.publish(topic, str(i).encode(), qos=1)
             info.wait_for_publish(timeout=5)
-        assert done.wait(10), f"received only {received} callback failures"
+
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            with lock:
+                if failures >= 5:
+                    break
+            time.sleep(0.1)
+        with lock:
+            assert failures >= 5, "broker did not deliver messages to the failing callback"
         health = subscriber.callback_health()
-        assert health["callback_failures"] >= 40
         assert health["reconnects_triggered"] == 0
         assert subscriber.is_connected
+
+        # A real transport/session reconnect, not an application watchdog action,
+        # causes unacknowledged QoS 1 messages to be redelivered. The callback now
+        # succeeds, so the subscriber drains the persistent session and queued data.
+        subscriber.disconnect()
+        fail_mode["enabled"] = False
+        subscriber.connect()
+        assert recovered.wait(20), f"only {len(delivered)} unique messages recovered"
+        assert len(delivered) == 40
+        assert subscriber.callback_health()["reconnects_triggered"] == 0
     finally:
         publisher.loop_stop()
         publisher.disconnect()
