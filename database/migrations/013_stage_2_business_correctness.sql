@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS business_impact_revisions (
     amount_minor        INTEGER NOT NULL,
     currency            TEXT NOT NULL DEFAULT 'USD',
     assumptions_json    TEXT,
+    cost_ref            TEXT,
     correction_reason   TEXT NOT NULL,
     recorded_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     UNIQUE(impact_id, revision)
