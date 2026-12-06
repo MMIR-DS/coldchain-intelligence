@@ -256,15 +256,25 @@ class AlarmExcursionBridge:
         )
         if not before or before[0]["status"] != "open":
             return False
-        result = db.execute(
-            """
+        close_sql = """
             UPDATE excursion_events
             SET ended_at=COALESCE(ended_at, ?), status='closed'
             WHERE excursion_id=? AND status='open'
-            """,
-            (event_ts, excursion_id),
-        )
-        if isinstance(result, int) and result == 0:
+        """
+        close_params = (event_ts, excursion_id)
+        if hasattr(db, "connection"):
+            # Read the actual affected-row count; Database.execute wrappers may
+            # otherwise hide a zero-row guarded update from the caller.
+            with db.connection() as conn:
+                if hasattr(db, "_pg_sql"):
+                    with conn.cursor() as cursor:
+                        cursor.execute(db._pg_sql(close_sql), close_params)
+                        changed = cursor.rowcount
+                else:
+                    changed = conn.execute(close_sql, close_params).rowcount
+        else:
+            changed = db.execute(close_sql, close_params)
+        if changed != 1:
             return False
         after = db.query(
             "SELECT status, ended_at FROM excursion_events WHERE excursion_id=?",
