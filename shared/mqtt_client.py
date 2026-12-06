@@ -211,18 +211,25 @@ class PahoMqttClient:
                 # Force a new MQTT session transport while retaining clean_session=False.
                 # The broker can then redeliver QoS 1 messages that were not ACKed.
                 self.client.disconnect()
+                self._connected.clear()
                 if self._shutdown.wait(delay):
                     break
-                rc = self.client.reconnect()
-                if rc == self._mqtt.MQTT_ERR_SUCCESS and self._connected.wait(timeout=15):
+                # Re-enter Paho's asynchronous connection state while its existing
+                # network loop is still running. Calling reconnect() from a separate
+                # worker can race the loop thread and leave the session disconnected.
+                self.client.connect_async(
+                    self.config.mqtt_host,
+                    self.config.mqtt_port,
+                    keepalive=60,
+                )
+                if self._connected.wait(timeout=15):
                     if self._callback_recovered.wait(timeout=15):
                         with self._lock:
                             self._consecutive_callback_failures = 0
                             self._recovery_in_progress = False
                         logger.info("MQTT consumer recovered after callback failure")
                         return
-                else:
-                    logger.warning("MQTT callback recovery did not reconnect; retrying")
+                logger.warning("MQTT callback recovery did not reconnect; retrying")
             except Exception:
                 logger.exception("MQTT callback recovery attempt failed")
             delay = min(120, delay * 2)
