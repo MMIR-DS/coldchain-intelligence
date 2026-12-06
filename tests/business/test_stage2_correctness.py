@@ -209,3 +209,28 @@ def test_identity_collision_metric_is_incremented(tmp_path):
     db.increment_metric("identity_collisions")
     rows = db.query("SELECT SUM(identity_collisions) AS total FROM ingestion_metrics")
     assert int(rows[0]["total"] or 0) == 1
+
+
+def test_excursion_close_counter_requires_one_affected_row():
+    from contextlib import contextmanager
+
+    class Cursor:
+        rowcount = 0
+
+    class Connection:
+        def execute(self, *_args, **_kwargs):
+            return Cursor()
+
+    class RacingDatabase:
+        @contextmanager
+        def connection(self):
+            yield Connection()
+
+        def query(self, *_args, **_kwargs):
+            # Another worker observed the row as open before this worker's guarded update.
+            return [{"status": "open"}]
+
+    bridge = object.__new__(AlarmExcursionBridge)
+    assert bridge._finalize_excursion(
+        RacingDatabase(), "exc-race", "2026-11-05T10:00:00Z"
+    ) is False
