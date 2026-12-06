@@ -192,10 +192,10 @@ class ExcursionCorrelationService:
                             f"exposure recalculation mismatch for {exposure_id}; "
                             "pass correction_reason to append a versioned correction"
                         )
-                    versions = self.db.query(
+                    versions = [dict(v) for v in self.db.query(
                         "SELECT * FROM excursion_lot_exposure_revisions WHERE exposure_id=? ORDER BY revision DESC",
                         (exposure_id,),
-                    )
+                    )]
                     matched = next((v for v in versions
                         if str(v["correction_reason"]) == correction_reason.strip()
                         and abs(float(v["quantity_exposed"]) - float(peak_qty)) <= 1e-9
