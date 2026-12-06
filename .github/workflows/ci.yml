@@ -14,7 +14,7 @@ jobs:
         ports:
           - 1883:1883
         options: >-
-          --health-cmd "mosquitto_sub -h localhost -t '$$SYS/broker/version' -C 1 -W 5"
+          --health-cmd "mosquitto_sub -h localhost -t '$SYS/broker/version' -C 1 -W 5"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
