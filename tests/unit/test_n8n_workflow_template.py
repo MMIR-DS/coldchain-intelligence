@@ -31,3 +31,21 @@ def test_notification_template_only_claims_pending_rows_and_uses_claimed_item_id
     assert claimed_row_id in retry_query
     assert "AND status='claimed'" in mark_sent_query
     assert "AND status='claimed'" in retry_query
+    assert "POWER(2" in retry_query
+    assert "random() * INTERVAL '30 seconds'" in retry_query
+    assert "notification_escalations" in retry_query
+    assert "status='failed'" in retry_query
+
+    escalation_claim = nodes["Claim Pending Escalations"]["parameters"]["query"]
+    assert "FOR UPDATE SKIP LOCKED" in escalation_claim
+    assert "15 minutes" in escalation_claim
+    assert "status='pending'" in escalation_claim
+
+    escalation_nodes = {
+        "Send Escalation Alert",
+        "Mark Escalation Sent",
+        "Retry Escalation Delivery",
+    }
+    assert escalation_nodes.issubset(nodes)
+    assert "notification_escalations" in nodes["Mark Escalation Sent"]["parameters"]["query"]
+    assert "max_attempts" in nodes["Retry Escalation Delivery"]["parameters"]["query"]
