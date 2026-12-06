@@ -28,3 +28,13 @@ Business impact (EXPOSURE_VALUE OBSERVED, EXPECTED_LOSS ESTIMATED,
 - ROI without investment baseline
 - Energy from temperature inference
 - Production regulatory release decisions
+
+
+## Stage 2 lifecycle and correction semantics
+
+- A zone has one canonical open temperature excursion. If legacy or manually-created duplicate open excursions overlap, activation merges them into the earliest-started row, moves alarm links to that row, and marks duplicate rows `merged` with `merged_into` lineage. The original excursion rows remain for audit; merged rows are not treated as active excursions.
+- When recovery finds a proven orphan, closure uses the latest authoritative clear-event timestamp from the alarm/link/outbox history. It does not substitute the process wall clock. Missing event-time evidence is recorded as an automation failure and the excursion remains open for review.
+- Closing an excursion runs final exposure correlation and exposure-value recording. Failures are retained in `business_automation_failures`; they are not silently treated as a successful financial calculation.
+- Original `excursion_lot_exposures` and `business_impact_records` rows remain immutable. If recalculation differs, pass an explicit `correction_reason` to `ExcursionCorrelationService.correlate(...)` or `BusinessImpactEngine.record_exposure_value(...)`. The new snapshot is appended to `excursion_lot_exposure_revisions` or `business_impact_revisions`; no original ledger row is overwritten.
+- Device `last_seen` advances independently from the boot-epoch/sequence watermark. An older boot can prove a later event-time observation without rolling back current device metadata.
+- `ingestion_metrics.identity_collisions` records payload identity collisions on both SQLite and PostgreSQL backends.
