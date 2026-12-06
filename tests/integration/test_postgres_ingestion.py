@@ -49,7 +49,8 @@ def test_postgres_invalid_reading_and_quarantine_commit_together(db):
     assert db.query(
         "SELECT COUNT(*) AS n FROM sensor_readings_validated WHERE logical_identity=?",
         (env.logical_identity,),
-undefined    outbox = db.query(
+    )[0]["n"] == 0
+    outbox = db.query(
         "SELECT quality_status FROM alarm_eval_outbox WHERE logical_identity=?",
         (env.logical_identity,),
     )
