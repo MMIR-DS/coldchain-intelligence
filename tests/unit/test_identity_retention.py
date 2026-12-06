@@ -20,8 +20,9 @@ def test_sqlite_identity_dedup_survives_raw_retention_and_detects_collision(tmp_
     env = SensorReadingEnvelope.from_dict(payload)
 
     assert db.persist_accepted_reading(env) is True
-    db.execute("DELETE FROM sensor_readings_raw WHERE logical_identity=?", (env.logical_identity,))
+    # Validated rows reference raw evidence, so prune dependent rows first.
     db.execute("DELETE FROM sensor_readings_validated WHERE logical_identity=?", (env.logical_identity,))
+    db.execute("DELETE FROM sensor_readings_raw WHERE logical_identity=?", (env.logical_identity,))
 
     assert db.persist_accepted_reading(env) is False
     identity = db.query(
