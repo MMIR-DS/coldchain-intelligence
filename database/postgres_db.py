@@ -167,29 +167,29 @@ class PostgresDatabase:
                             json.dumps(env.to_dict()),
                         ),
                     )
+                    # Liveness is event-time based and independent of boot/sequence ordering.
                     cur.execute(
                         """
                         UPDATE device_status SET
-                            available=TRUE, last_seen=%s, battery_level=%s, lqi=%s,
-                            boot_epoch=%s, last_sequence=%s, updated_at=NOW()
+                            available=TRUE,
+                            last_seen=GREATEST(COALESCE(last_seen, %s), %s),
+                            updated_at=NOW()
                         WHERE device_id=%s
-                          AND (
-                            boot_epoch IS NULL
-                            OR boot_epoch < %s
-                            OR (boot_epoch=%s AND COALESCE(last_sequence,-1)<=%s)
-                          )
                         """,
-                        (
-                            env.event_timestamp,
-                            env.battery_level,
-                            env.lqi,
-                            env.boot_epoch,
-                            env.sequence_number,
-                            env.device_id,
-                            env.boot_epoch,
-                            env.boot_epoch,
-                            env.sequence_number,
-                        ),
+                        (env.event_timestamp, env.event_timestamp, env.device_id),
+                    )
+                    # Battery/radio/sequence metadata follows only the monotonic device watermark.
+                    cur.execute(
+                        """
+                        UPDATE device_status SET
+                            battery_level=%s, lqi=%s, boot_epoch=%s, last_sequence=%s,
+                            updated_at=NOW()
+                        WHERE device_id=%s
+                          AND (boot_epoch IS NULL OR boot_epoch < %s
+                               OR (boot_epoch=%s AND COALESCE(last_sequence,-1)<=%s))
+                        """,
+                        (env.battery_level, env.lqi, env.boot_epoch, env.sequence_number,
+                         env.device_id, env.boot_epoch, env.boot_epoch, env.sequence_number),
                     )
                     return True
                 except psycopg2.IntegrityError as exc:
@@ -544,6 +544,7 @@ class PostgresDatabase:
             "messages_rejected",
             "duplicates",
             "processing_failures",
+            "identity_collisions",
         }
         if field not in allowed:
             return
@@ -604,31 +605,29 @@ class PostgresDatabase:
                             json.dumps(env.to_dict()),
                         ),
                     )
+                    # Even a late-arriving older-boot reading advances liveness to its
+                    # event time, but never regresses boot/sequence metadata.
                     cur.execute(
                         """
                         UPDATE device_status SET
                             available=TRUE,
-                            last_seen=CASE
-                                WHEN last_seen IS NULL OR last_seen < %s THEN %s
-                                ELSE last_seen
-                            END,
-                            battery_level=%s, lqi=%s,
-                            boot_epoch=%s, last_sequence=%s,
+                            last_seen=GREATEST(COALESCE(last_seen, %s), %s),
                             updated_at=NOW()
                         WHERE device_id=%s
-                          AND (
-                            boot_epoch IS NULL
-                            OR boot_epoch < %s
-                            OR (boot_epoch=%s AND COALESCE(last_sequence,-1)<=%s)
-                          )
                         """,
-                        (
-                            env.event_timestamp, env.event_timestamp,
-                            env.battery_level, env.lqi,
-                            env.boot_epoch, env.sequence_number,
-                            env.device_id,
-                            env.boot_epoch, env.boot_epoch, env.sequence_number,
-                        ),
+                        (env.event_timestamp, env.event_timestamp, env.device_id),
+                    )
+                    cur.execute(
+                        """
+                        UPDATE device_status SET
+                            battery_level=%s, lqi=%s, boot_epoch=%s, last_sequence=%s,
+                            updated_at=NOW()
+                        WHERE device_id=%s
+                          AND (boot_epoch IS NULL OR boot_epoch < %s
+                               OR (boot_epoch=%s AND COALESCE(last_sequence,-1)<=%s))
+                        """,
+                        (env.battery_level, env.lqi, env.boot_epoch, env.sequence_number,
+                         env.device_id, env.boot_epoch, env.boot_epoch, env.sequence_number),
                     )
                     if env.quality_status.value != "INVALID":
                         cur.execute(
