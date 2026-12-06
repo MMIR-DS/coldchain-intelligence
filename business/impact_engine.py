@@ -73,16 +73,20 @@ class BusinessImpactEngine:
             "unit_cost_minor": cost,
             "quantity": quantity,
             "currency": self.base_currency,
-            "cost_as_of": as_of,
         }, sort_keys=True)
         existing = self.db.query(
-            "SELECT amount_minor, assumptions_json FROM business_impact_records WHERE impact_id=?",
+            "SELECT amount_minor, assumptions_json, cost_ref FROM business_impact_records WHERE impact_id=?",
             (impact_id,),
         )
         if existing:
+            try:
+                prior_assumptions = json.loads(existing[0]["assumptions_json"] or "{}")
+            except (TypeError, ValueError):
+                prior_assumptions = {}
             mismatch = (
                 int(existing[0]["amount_minor"]) != int(amount)
-                or str(existing[0]["assumptions_json"] or "") != assumptions
+                or prior_assumptions != json.loads(assumptions)
+                or str(existing[0]["cost_ref"] or "") != f"cost@{as_of}"
             )
             if mismatch:
                 if not (correction_reason or "").strip():
