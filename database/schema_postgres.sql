@@ -219,6 +219,8 @@ CREATE TABLE IF NOT EXISTS ingestion_metrics (
     avg_lag_s           DOUBLE PRECISION,
     max_lag_s           DOUBLE PRECISION
 );
+ALTER TABLE ingestion_metrics
+    ADD COLUMN IF NOT EXISTS identity_collisions INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS ground_truth_events (
     id                          BIGSERIAL PRIMARY KEY,
