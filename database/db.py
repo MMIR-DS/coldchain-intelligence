@@ -105,7 +105,7 @@ class Database:
             qcols = {r[1] for r in conn.execute("PRAGMA table_info(message_quarantine)").fetchall()}
             if "record_id" not in qcols:
                 conn.execute("ALTER TABLE message_quarantine ADD COLUMN record_id TEXT")
-                conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_message_quarantine_record_id ON message_quarantine(record_id) WHERE record_id IS NOT NULL")
+                conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_message_quarantine_record_id ON message_quarantine(record_id)")
             self._seed_zones_devices(conn)
             biz = Path(__file__).parent / "schema_business.sql"
             if biz.exists():
