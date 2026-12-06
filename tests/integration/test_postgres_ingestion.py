@@ -49,8 +49,7 @@ def test_postgres_invalid_reading_and_quarantine_commit_together(db):
     assert db.query(
         "SELECT COUNT(*) AS n FROM sensor_readings_validated WHERE logical_identity=?",
         (env.logical_identity,),
-    )[0]["n"] == 0
-    outbox = db.query(
+undefined    outbox = db.query(
         "SELECT quality_status FROM alarm_eval_outbox WHERE logical_identity=?",
         (env.logical_identity,),
     )
@@ -251,13 +250,20 @@ def test_postgres_retention_drops_only_expired_hypertable_chunks(db):
 
     identity = f"retention-expired-{uuid.uuid4()}"
     old_ts = "2020-01-01T00:00:00Z"
+    sequence = uuid.uuid4().int % 2_000_000_000
+    db.execute(
+        """INSERT INTO message_identity
+           (logical_identity,device_id,boot_epoch,sequence_number,msg_id)
+           VALUES (?,?,?,?,?)""",
+        (identity, "zone1-sensor-a", 1, sequence, f"msg-{identity}"),
+    )
     db.execute(
         """INSERT INTO sensor_readings_raw
            (logical_identity,msg_id,device_id,zone_id,boot_epoch,sequence_number,
             event_timestamp,payload_json)
            VALUES (?,?,?,?,?,?,?,?)""",
         (identity, f"msg-{identity}", "zone1-sensor-a", "zone-1", 1,
-         uuid.uuid4().int % 2_000_000_000, old_ts, "{}"),
+         sequence, old_ts, "{}"),
     )
     db.execute(
         """INSERT INTO sensor_readings_validated
@@ -281,4 +287,4 @@ def test_postgres_retention_drops_only_expired_hypertable_chunks(db):
     assert db.query(
         "SELECT COUNT(*) AS n FROM message_identity WHERE logical_identity=?",
         (identity,),
-    )[0]["n"] == 0
+    )[0]["n"] == 1
