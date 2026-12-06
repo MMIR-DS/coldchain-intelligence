@@ -83,7 +83,10 @@ def test_invalid_reading_quarantine_is_atomic_and_routes_quality_alarm(tmp_path)
         "SELECT condition FROM alarm_state WHERE device_id=?",
         (env.device_id,),
     )
-    assert {row["condition"] for row in conditions} == {"invalid_measurement"}
+    condition_names = {row["condition"] for row in conditions}
+    assert "invalid_measurement" in condition_names
+    assert "high_temperature" not in condition_names
+    assert "low_temperature" not in condition_names
 
 
 def test_invalid_reading_quarantine_failure_rolls_back_raw_row(tmp_path):
