@@ -44,6 +44,9 @@ class PahoMqttClient:
             clean_session=False,  # persistent session for QoS 1 redelivery
         )
         self.client.manual_ack_set(True)
+        # Paho's transport-level reconnect uses bounded exponential backoff.
+        # Application callback failures never invoke reconnect() directly.
+        self.client.reconnect_delay_set(min_delay=1, max_delay=120)
         self.supports_manual_ack = True
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
@@ -56,7 +59,6 @@ class PahoMqttClient:
         self._callback_failures = 0
         self._callback_failure_details: list[str] = []
         self._consecutive_callback_failures = 0
-        self._reconnect_after_failures = 20
         self._reconnects_triggered = 0
 
     def connect(self) -> None:
@@ -155,17 +157,11 @@ class PahoMqttClient:
                         "Subscriber error on %s; leaving QoS message unacknowledged",
                         msg.topic,
                     )
-                    if self._consecutive_callback_failures >= self._reconnect_after_failures:
-                        with self._lock:
-                            self._reconnects_triggered += 1
-                            self._consecutive_callback_failures = 0
-                        logger.error(
-                            "MQTT subscriber failure threshold reached; reconnecting"
-                        )
-                        try:
-                            self.client.reconnect()
-                        except Exception:
-                            logger.exception("MQTT watchdog reconnect failed")
+                    # Do not reconnect a healthy broker because application work
+                    # (for example, a database write) failed. Reconnect storms amplify
+                    # downstream outages and do not repair the failing dependency.
+                    # Leave the QoS message unacknowledged; the broker can redeliver
+                    # it after a genuine transport/session recovery.
                     return
                 with self._lock:
                     self._consecutive_callback_failures = 0

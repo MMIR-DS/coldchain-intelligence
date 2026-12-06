@@ -119,8 +119,11 @@ CREATE TABLE IF NOT EXISTS message_quarantine (
     received_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     rejection_reason    TEXT NOT NULL,
     payload_json        TEXT,
-    rule_id             TEXT
+    rule_id             TEXT,
+    record_id           TEXT
 );
+ALTER TABLE message_quarantine ADD COLUMN IF NOT EXISTS record_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_message_quarantine_record_id ON message_quarantine(record_id);
 
 CREATE TABLE IF NOT EXISTS data_quality_events (
     id                  BIGSERIAL PRIMARY KEY,

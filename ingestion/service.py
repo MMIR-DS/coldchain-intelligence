@@ -22,6 +22,7 @@ import json
 import math
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -248,21 +249,15 @@ class IngestionService:
             logger.debug("Duplicate logical identity %s", env.logical_identity)
             return
 
-        # Quality events after durable persist (best-effort)
-        try:
-            self._run_quality_rules(env)
-        except Exception:
-            logger.exception("Quality rules failed after persist for %s", env.logical_identity)
-
+        # Invalid readings are atomically quarantined by persist_accepted_reading;
+        # they must never enter quality/alarm evaluation as ordinary sensor input.
         if env.quality_status == QualityStatus.INVALID:
             _safe_metric(self.db, "messages_rejected")
-            self.db.quarantine(
-                reason="quality_status_invalid",
-                msg_id=env.msg_id,
-                logical_identity=env.logical_identity,
-                rule_id="quality_status",
-            )
         else:
+            try:
+                self._run_quality_rules(env)
+            except Exception:
+                logger.exception("Quality rules failed after persist for %s", env.logical_identity)
             _safe_metric(self.db, "messages_accepted", lag_s=lag_s)
 
         # Alarm eval outbox row was enqueued in the same DB transaction as persist.
@@ -292,16 +287,30 @@ class IngestionService:
                     self.spool.requeue_or_fail(path, item, "max_age_exceeded")
                     continue
                 try:
-                    env = SensorReadingEnvelope.from_dict(item["payload"])
-                    self._persist_envelope(env)
+                    payload = item.get("payload") or {}
+                    record_type = payload.get("record_type", "quarantine" if payload.get("quarantine") else "sensor_reading")
+                    if record_type == "quarantine":
+                        if int(payload.get("record_version", 1)) != 1:
+                            raise ValueError(f"unsupported quarantine spool version: {payload.get('record_version')}")
+                        self.db.quarantine(
+                            reason=str(payload["reason"]),
+                            payload=payload.get("raw_payload", payload.get("payload")),
+                            msg_id=payload.get("msg_id"),
+                            logical_identity=payload.get("logical_identity"),
+                            rule_id=payload.get("rule_id"),
+                            record_id=payload.get("record_id"),
+                        )
+                        identity = payload.get("logical_identity") or payload.get("record_id")
+                        logger.info("Quarantine spool replay OK id=%s file=%s", identity, path.name)
+                    elif record_type == "sensor_reading":
+                        env = SensorReadingEnvelope.from_dict(payload)
+                        self._persist_envelope(env)
+                        logger.info("Spool replay OK identity=%s file=%s", env.logical_identity, path.name)
+                    else:
+                        raise ValueError(f"unknown spool record_type: {record_type}")
                     self.spool.remove(path)
                     ok += 1
                     progressed += 1
-                    logger.info(
-                        "Spool replay OK identity=%s file=%s",
-                        env.logical_identity,
-                        path.name,
-                    )
                 except Exception as exc:
                     logger.warning("Spool replay failed %s: %s", path, exc)
                     self.spool.requeue_or_fail(path, item, str(exc))
@@ -398,6 +407,7 @@ class IngestionService:
     def _safe_quarantine(self, *, reason: str, payload: str, topic: str = "",
                          msg_id=None, logical_identity=None, rule_id: str = "") -> None:
         """Quarantine must not vanish if the DB is down — spool the rejection."""
+        record_id = str(uuid.uuid4())
         try:
             self.db.quarantine(
                 reason=reason,
@@ -405,17 +415,21 @@ class IngestionService:
                 msg_id=msg_id,
                 logical_identity=logical_identity,
                 rule_id=rule_id or None,
+                record_id=record_id,
             )
         except Exception as exc:
-            logger.error("Quarantine DB failed (%s); spooling rejection", exc)
+            logger.error("Quarantine DB failed (%s); spooling typed rejection", exc)
             try:
                 self.spool.write(
                     {
-                        "quarantine": True,
+                        "record_type": "quarantine",
+                        "record_version": 1,
+                        "record_id": record_id,
                         "reason": reason,
-                        "payload": payload[:4000],
+                        "raw_payload": payload[:4000],
                         "msg_id": msg_id,
                         "logical_identity": logical_identity,
+                        "rule_id": rule_id or None,
                     },
                     topic=topic or "quarantine",
                     error=f"quarantine_db_failed: {exc}",

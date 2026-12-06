@@ -102,6 +102,10 @@ class Database:
                 )
                 """
             )
+            qcols = {r[1] for r in conn.execute("PRAGMA table_info(message_quarantine)").fetchall()}
+            if "record_id" not in qcols:
+                conn.execute("ALTER TABLE message_quarantine ADD COLUMN record_id TEXT")
+                conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_message_quarantine_record_id ON message_quarantine(record_id)")
             self._seed_zones_devices(conn)
             biz = Path(__file__).parent / "schema_business.sql"
             if biz.exists():
@@ -333,15 +337,17 @@ class Database:
         msg_id: Optional[str] = None,
         logical_identity: Optional[str] = None,
         rule_id: Optional[str] = None,
+        record_id: Optional[str] = None,
     ) -> None:
         with self.connection() as conn:
             conn.execute(
                 """
                 INSERT INTO message_quarantine
-                (msg_id, logical_identity, rejection_reason, payload_json, rule_id)
-                VALUES (?, ?, ?, ?, ?)
+                (msg_id, logical_identity, rejection_reason, payload_json, rule_id, record_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(record_id) DO NOTHING
                 """,
-                (msg_id, logical_identity, reason, payload, rule_id),
+                (msg_id, logical_identity, reason, payload, rule_id, record_id),
             )
 
     def record_quality_event(
@@ -875,7 +881,25 @@ class Database:
                             env.quality_status.value,
                         ),
                     )
-                # Same transaction: durable alarm-eval work item (P1 crash gap)
+                if env.quality_status.value == "INVALID":
+                    # Raw evidence and its quarantine disposition are one atomic unit.
+                    # A failed quarantine insert rolls back the raw row as well.
+                    conn.execute(
+                        """
+                        INSERT INTO message_quarantine
+                        (msg_id, logical_identity, rejection_reason, payload_json, rule_id, record_id)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(record_id) DO NOTHING
+                        """,
+                        (
+                            env.msg_id, identity, "quality_status_invalid",
+                            json.dumps(env.to_dict()), "quality_status",
+                            f"quality-status:{identity}",
+                        ),
+                    )
+                # Keep the quality status in the outbox. AlarmEngine explicitly
+                # suppresses temperature conditions for INVALID data while raising
+                # the separate invalid_measurement condition.
                 now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 conn.execute(
                     """
@@ -885,15 +909,9 @@ class Database:
                     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
                     """,
                     (
-                        identity,
-                        env.device_id,
-                        env.zone_id,
+                        identity, env.device_id, env.zone_id,
                         env.event_timestamp.isoformat().replace("+00:00", "Z"),
-                        env.temperature,
-                        env.quality_status.value,
-                        env.boot_epoch,
-                        now,
-                        now,
+                        env.temperature, env.quality_status.value, env.boot_epoch, now, now,
                     ),
                 )
                 return True

@@ -8,22 +8,81 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      timescaledb:
+        image: timescale/timescaledb:2.17.2-pg16
+        env:
+          POSTGRES_USER: coldchain
+          POSTGRES_PASSWORD: ci_coldchain_password
+          POSTGRES_DB: coldchain
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U coldchain -d coldchain"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      MQTT_HOST: 127.0.0.1
+      MQTT_PORT: "1883"
+      COLDCHAIN_DB_URL: postgresql://coldchain:ci_coldchain_password@127.0.0.1:5432/coldchain
+      COLDCHAIN_REQUIRE_INTEGRATION: "1"
+      POSTGRES_PASSWORD: ci_coldchain_password
+      GRAFANA_PASSWORD: ci_grafana_password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Start real Mosquitto broker
+        run: |
+          docker run -d --name coldchain-mosquitto -p 1883:1883 \
+            -v "$GITHUB_WORKSPACE/mosquitto/ci.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2.0
+          for i in {1..30}; do
+            if docker exec coldchain-mosquitto mosquitto_sub -h localhost -t '$SYS/broker/version' -C 1 -W 2; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs coldchain-mosquitto
+          exit 1
+      - name: Wait for integration services
+        run: |
+          python - <<'PY'
+          import os, socket, time
+          import psycopg2
+          deadline = time.time() + 90
+          dsn = os.environ["COLDCHAIN_DB_URL"]
+          while time.time() < deadline:
+              try:
+                  with psycopg2.connect(dsn, connect_timeout=3):
+                      pass
+                  with socket.create_connection((os.environ["MQTT_HOST"], int(os.environ["MQTT_PORT"])), timeout=3):
+                      pass
+                  break
+              except Exception:
+                  time.sleep(2)
+          else:
+              raise SystemExit("TimescaleDB and Mosquitto did not become ready")
+          PY
       - name: Shell script hygiene
         run: |
           bash -n scripts/*.sh
           ! grep -nE '^EOF$|/home/workdir' scripts/*.sh || (echo 'Stray heredoc or workdir path in scripts' && exit 1)
-      - name: Run tests
-        run: python -m pytest tests/ -v --tb=short
+      - name: Unit and reliability tests
+        run: python -m pytest tests/ --ignore=tests/integration -v --tb=short
+      - name: Mandatory Mosquitto and TimescaleDB integration tests
+        run: python -m pytest tests/integration/ -v --tb=short
       - name: Local demo smoke
         env:
           COLDCHAIN_DATA: ${{ runner.temp }}/coldchain-ci-data
+          COLDCHAIN_DB: ${{ runner.temp }}/coldchain-ci-data/coldchain.db
+          COLDCHAIN_DB_URL: ""
+          USE_INPROCESS_BUS: "true"
         run: |
           python scripts/run_demo.py --duration 60 --interval 2 --seed 42 --delay-on 8
           python -c "import json, os; p=os.path.join(os.environ['COLDCHAIN_DATA'], 'demo_report.json'); r=json.load(open(p, encoding='utf-8')); assert r['identity_in_db'], 'demo identity missing from DB'; a=r['kpis']['alarm_performance']; assert a['true_positives'] == 3 and a['false_positives'] == 0 and a['false_negatives'] == 0, a"

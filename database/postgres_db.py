@@ -251,16 +251,18 @@ class PostgresDatabase:
         msg_id: Optional[str] = None,
         logical_identity: Optional[str] = None,
         rule_id: Optional[str] = None,
+        record_id: Optional[str] = None,
     ) -> None:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO message_quarantine
-                    (msg_id, logical_identity, rejection_reason, payload_json, rule_id)
-                    VALUES (%s,%s,%s,%s,%s)
+                    (msg_id, logical_identity, rejection_reason, payload_json, rule_id, record_id)
+                    VALUES (%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT (record_id) DO NOTHING
                     """,
-                    (msg_id, logical_identity, reason, payload, rule_id),
+                    (msg_id, logical_identity, reason, payload, rule_id, record_id),
                 )
 
     def record_quality_event(
@@ -643,6 +645,23 @@ class PostgresDatabase:
                                 env.quality_status.value,
                             ),
                         )
+                    if env.quality_status.value == "INVALID":
+                        # Raw evidence and its quarantine disposition commit or roll back together.
+                        cur.execute(
+                            """
+                            INSERT INTO message_quarantine
+                            (msg_id, logical_identity, rejection_reason, payload_json, rule_id, record_id)
+                            VALUES (%s,%s,%s,%s,%s,%s)
+                            ON CONFLICT (record_id) DO NOTHING
+                            """,
+                            (
+                                env.msg_id, identity, "quality_status_invalid",
+                                json.dumps(env.to_dict()), "quality_status",
+                                f"quality-status:{identity}",
+                            ),
+                        )
+                    # Preserve the quality status for AlarmEngine: INVALID data must
+                    # not create temperature alarms, but does create invalid_measurement.
                     cur.execute(
                         """
                         INSERT INTO alarm_eval_outbox
