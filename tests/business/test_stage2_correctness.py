@@ -238,6 +238,11 @@ def test_excursion_close_counter_requires_one_affected_row():
 
 def test_expected_loss_corrections_are_append_only_and_return_effective_value(tmp_path):
     db = _db(tmp_path, "expected_loss_corrections")
+    db.execute(
+        """INSERT INTO excursion_events
+           (excursion_id, zone_id, started_at, severity, status)
+           VALUES ('exc-expected', 'zone-1', '2026-11-05T09:00:00Z', 'high', 'closed')"""
+    )
     impact = BusinessImpactEngine(db)
 
     original = impact.record_expected_loss(
