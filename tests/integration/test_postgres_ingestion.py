@@ -288,3 +288,19 @@ def test_postgres_retention_drops_only_expired_hypertable_chunks(db):
         "SELECT COUNT(*) AS n FROM message_identity WHERE logical_identity=?",
         (identity,),
     )[0]["n"] == 1
+
+
+def test_postgres_notification_escalation_queue_is_provisioned(db):
+    notification_id = f"stage3-escalation-{uuid.uuid4()}"
+    db.execute(
+        """INSERT INTO notification_escalations
+           (notification_id,outbox_id,payload_json,failure_reason,status)
+           VALUES (?,?,?::jsonb,?,'pending')""",
+        (notification_id, 0, '{"condition":"high_temperature"}', "smtp_retry_budget_exhausted"),
+    )
+    row = db.query(
+        "SELECT status, failure_reason FROM notification_escalations WHERE notification_id=?",
+        (notification_id,),
+    )[0]
+    assert row["status"] == "pending"
+    assert row["failure_reason"] == "smtp_retry_budget_exhausted"
