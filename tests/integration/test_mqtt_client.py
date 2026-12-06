@@ -78,6 +78,6 @@ def test_paho_subscriber_stays_connected_during_application_callback_failures():
         assert len(delivered) == 40
         assert subscriber.callback_health()["reconnects_triggered"] == 0
     finally:
-        publisher.loop_stop()
         publisher.disconnect()
+        publisher.loop_stop()
         subscriber.disconnect()
