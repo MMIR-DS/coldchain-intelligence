@@ -229,14 +229,6 @@ class AlarmExcursionBridge:
                 (eid,),
             )
             if int(active[0]["c"]) == 0:
-                db.execute(
-                    """
-                    UPDATE excursion_events
-                    SET ended_at = COALESCE(ended_at, ?), status = 'closed'
-                    WHERE excursion_id=? AND status='open'
-                    """,
-                    (event_ts, eid),
-                )
                 if self._finalize_excursion(db, eid, event_ts):
                     closed += 1
         return closed
