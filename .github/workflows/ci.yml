@@ -36,6 +36,8 @@ jobs:
       MQTT_PORT: "1883"
       COLDCHAIN_DB_URL: postgresql://coldchain:ci_coldchain_password@127.0.0.1:5432/coldchain
       COLDCHAIN_REQUIRE_INTEGRATION: "1"
+      POSTGRES_PASSWORD: ci_coldchain_password
+      GRAFANA_PASSWORD: ci_grafana_password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
