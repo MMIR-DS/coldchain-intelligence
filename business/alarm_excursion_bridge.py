@@ -36,9 +36,10 @@ class AlarmExcursionBridge:
             """
         )
         # SQLite-first migration: retain merged excursions as auditable tombstones.
-        columns = {row["name"] for row in self.db.query("PRAGMA table_info(excursion_events)")}
-        if "merged_into" not in columns:
-            self.db.execute("ALTER TABLE excursion_events ADD COLUMN merged_into TEXT")
+        if not hasattr(self.db, "_pg_sql"):
+            columns = {row["name"] for row in self.db.query("PRAGMA table_info(excursion_events)")}
+            if "merged_into" not in columns:
+                self.db.execute("ALTER TABLE excursion_events ADD COLUMN merged_into TEXT")
 
     def _ensure_automation_failures(self) -> None:
         self.db.execute(
@@ -236,60 +237,82 @@ class AlarmExcursionBridge:
                     """,
                     (event_ts, eid),
                 )
-                closed += 1
-                try:
-                    from business.excursion_correlation import ExcursionCorrelationService
-                    from business.impact_engine import BusinessImpactEngine
-
-                    corr = ExcursionCorrelationService(db)
-                    exposures = corr.correlate(eid, as_of=event_ts)
-                    impact = BusinessImpactEngine(db)
-                    for exp in exposures:
-                        if exp.get("quantity_exposed", 0) > 0:
-                            impact.record_exposure_value(
-                                excursion_id=eid,
-                                lot_id=exp["lot_id"],
-                                quantity=exp["quantity_exposed"],
-                                as_of=event_ts,
-                            )
-                except Exception as auto_exc:
-                    logger.error(
-                        "Exposure automation failed for excursion %s: %s",
-                        eid,
-                        auto_exc,
-                        exc_info=True,
-                    )
-                    try:
-                        db.execute(
-                            """
-                            INSERT INTO business_automation_failures
-                            (failure_id, excursion_id, stage, error_text, event_ts, resolved)
-                            VALUES (?, ?, 'exposure_on_close', ?, ?, 0)
-                            """,
-                            (
-                                f"baf-{uuid.uuid4().hex[:12]}",
-                                eid,
-                                str(auto_exc)[:1000],
-                                event_ts,
-                            ),
-                        )
-                    except Exception as persist_exc:
-                        logger.error(
-                            "Could not persist automation failure record: %s", persist_exc
-                        )
+                if self._finalize_excursion(db, eid, event_ts):
+                    closed += 1
         return closed
 
-    def reconcile_orphan_excursions(self, *, event_ts: Optional[str] = None) -> int:
-        """Close only proven stale excursions; missing links alone are not proof."""
-        from datetime import datetime, timezone
+    def _finalize_excursion(self, db: Any, excursion_id: str, event_ts: str) -> bool:
+        """Close once and persist the final exposure snapshot at the event-time boundary."""
+        before = db.query(
+            "SELECT status FROM excursion_events WHERE excursion_id=?",
+            (excursion_id,),
+        )
+        if not before or before[0]["status"] != "open":
+            return False
+        result = db.execute(
+            """
+            UPDATE excursion_events
+            SET ended_at=COALESCE(ended_at, ?), status='closed'
+            WHERE excursion_id=? AND status='open'
+            """,
+            (event_ts, excursion_id),
+        )
+        if isinstance(result, int) and result == 0:
+            return False
+        after = db.query(
+            "SELECT status, ended_at FROM excursion_events WHERE excursion_id=?",
+            (excursion_id,),
+        )
+        if not after or after[0]["status"] != "closed":
+            return False
+        # A previous close may already have finalized exposure. Correlation is idempotent.
+        try:
+            from business.excursion_correlation import ExcursionCorrelationService
+            from business.impact_engine import BusinessImpactEngine
 
-        ts = event_ts or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            exposures = ExcursionCorrelationService(db).correlate(excursion_id, as_of=event_ts)
+            impact = BusinessImpactEngine(db)
+            for exp in exposures:
+                if exp.get("quantity_exposed", 0) > 0:
+                    impact.record_exposure_value(
+                        excursion_id=excursion_id,
+                        lot_id=exp["lot_id"],
+                        quantity=exp["quantity_exposed"],
+                        as_of=event_ts,
+                    )
+        except Exception as auto_exc:
+            logger.error(
+                "Exposure automation failed for excursion %s: %s",
+                excursion_id,
+                auto_exc,
+                exc_info=True,
+            )
+            try:
+                db.execute(
+                    """
+                    INSERT INTO business_automation_failures
+                    (failure_id, excursion_id, stage, error_text, event_ts, resolved)
+                    VALUES (?, ?, 'exposure_on_close', ?, ?, 0)
+                    """,
+                    (
+                        f"baf-{uuid.uuid4().hex[:12]}",
+                        excursion_id,
+                        str(auto_exc)[:1000],
+                        event_ts,
+                    ),
+                )
+            except Exception:
+                logger.exception("Could not persist exposure automation failure")
+        return True
+
+    def reconcile_orphan_excursions(self, *, event_ts: Optional[str] = None) -> int:
+        """Close proven stale excursions using the last authoritative event time."""
         open_rows = self.db.query(
-            "SELECT excursion_id FROM excursion_events WHERE status='open'"
+            "SELECT excursion_id, zone_id FROM excursion_events WHERE status='open'"
         )
         closed = 0
         for row in open_rows:
-            eid = row["excursion_id"]
+            eid, zone_id = row["excursion_id"], row["zone_id"]
             active = self.db.query(
                 "SELECT COUNT(*) AS c FROM excursion_alarm_links WHERE excursion_id=? AND active=1",
                 (eid,),
@@ -298,14 +321,6 @@ class AlarmExcursionBridge:
                 "SELECT COUNT(*) AS c FROM excursion_alarm_links WHERE excursion_id=?",
                 (eid,),
             )
-            n_active = int(active[0]["c"])
-            n_links = int(links[0]["c"])
-            zone_rows = self.db.query(
-                "SELECT zone_id FROM excursion_events WHERE excursion_id=?", (eid,)
-            )
-            zone_id = zone_rows[0]["zone_id"] if zone_rows else None
-            if not zone_id:
-                continue
             active_alarms = self.db.query(
                 """SELECT COUNT(*) AS c FROM alarm_state
                    WHERE zone_id=? AND state IN ('active','acknowledged')
@@ -317,16 +332,40 @@ class AlarmExcursionBridge:
                    WHERE zone_id=? AND status IN ('PENDING','RETRYABLE_FAILED','PROCESSING')""",
                 (zone_id,),
             )
-            if (n_active == 0 and n_links > 0
-                    and int(active_alarms[0]["c"]) == 0
-                    and int(pending[0]["c"]) == 0):
-                self.db.execute(
+            if (int(active[0]["c"]) != 0 or int(links[0]["c"]) == 0
+                    or int(active_alarms[0]["c"]) != 0 or int(pending[0]["c"]) != 0):
+                continue
+            if event_ts:
+                close_ts = event_ts
+            else:
+                last_event = self.db.query(
                     """
-                    UPDATE excursion_events
-                    SET ended_at=COALESCE(ended_at, ?), status='closed'
-                    WHERE excursion_id=? AND status='open'
+                    SELECT MAX(event_ts) AS event_ts FROM (
+                        SELECT cleared_at AS event_ts
+                        FROM excursion_alarm_links
+                        WHERE excursion_id=? AND cleared_at IS NOT NULL
+                        UNION ALL
+                        SELECT cleared_at AS event_ts
+                        FROM alarm_state
+                        WHERE zone_id=? AND condition IN ('high_temperature','low_temperature')
+                          AND cleared_at IS NOT NULL
+                        UNION ALL
+                        SELECT occurred_at AS event_ts
+                        FROM alarm_lifecycle_outbox
+                        WHERE zone_id=? AND event_type='cleared'
+                    )
                     """,
-                    (ts, eid),
+                    (eid, zone_id, zone_id),
                 )
+                close_ts = last_event[0]["event_ts"] if last_event else None
+            if not close_ts:
+                self.record_transition_failure(
+                    stage="orphan_reconcile_missing_event_ts",
+                    zone_id=zone_id,
+                    event_ts="",
+                    error=f"Cannot safely close {eid}: no authoritative clear event timestamp",
+                )
+                continue
+            if self._finalize_excursion(self.db, eid, str(close_ts)):
                 closed += 1
         return closed
