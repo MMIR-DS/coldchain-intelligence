@@ -44,6 +44,9 @@ class PahoMqttClient:
             clean_session=False,  # persistent session for QoS 1 redelivery
         )
         self.client.manual_ack_set(True)
+        # Paho's transport-level reconnect uses bounded exponential backoff.
+        # Application callback failures never invoke reconnect() directly.
+        self.client.reconnect_delay_set(min_delay=1, max_delay=120)
         self.supports_manual_ack = True
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
