@@ -128,6 +128,10 @@ def run_retention(db, *, apply: bool = False, now: Optional[datetime] = None, ba
 
 
 def prune_gateway_buffer(path: str | Path, *, days: int = 7, apply: bool = False, now: Optional[datetime] = None, batch_size: int = 1000) -> dict:
+    if days < 1:
+        raise ValueError("Gateway buffer retention must be at least one day")
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
     db_path = Path(path)
     if not db_path.exists():
         return {"table": "gateway.pending_messages", "eligible_rows": 0, "deleted_rows": 0, "mode": "apply" if apply else "dry_run"}
@@ -158,6 +162,8 @@ def prune_gateway_buffer(path: str | Path, *, days: int = 7, apply: bool = False
 
 
 def prune_failed_spool(directory: str | Path, *, days: int = 90, apply: bool = False, now_epoch: Optional[float] = None) -> dict:
+    if days < 1:
+        raise ValueError("Failed spool retention must be at least one day")
     failed_dir = Path(directory) / "failed"
     if not failed_dir.exists():
         return {"table": "spool.failed_files", "eligible_rows": 0, "deleted_rows": 0, "mode": "apply" if apply else "dry_run"}

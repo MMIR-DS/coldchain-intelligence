@@ -145,3 +145,14 @@ def test_failed_spool_retention_is_scoped_to_failed_directory(tmp_path):
     assert applied["deleted_rows"] == 1
     assert not (failed / "old.json").exists()
     assert (failed / "recent.json").exists()
+
+
+def test_filesystem_retention_rejects_zero_day_configuration(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="Gateway buffer retention"):
+        prune_gateway_buffer(tmp_path / "missing.db", days=0)
+    with pytest.raises(ValueError, match="Failed spool retention"):
+        prune_failed_spool(tmp_path / "spool", days=0)
+    with pytest.raises(ValueError, match="batch_size"):
+        prune_gateway_buffer(tmp_path / "missing.db", batch_size=0)
