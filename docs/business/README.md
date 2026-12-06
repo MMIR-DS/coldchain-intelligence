@@ -38,3 +38,5 @@ Business impact (EXPOSURE_VALUE OBSERVED, EXPECTED_LOSS ESTIMATED,
 - Original `excursion_lot_exposures` and `business_impact_records` rows remain immutable. If recalculation differs, pass an explicit `correction_reason` to `ExcursionCorrelationService.correlate(...)` or `BusinessImpactEngine.record_exposure_value(...)`. The new snapshot is appended to `excursion_lot_exposure_revisions` or `business_impact_revisions`; no original ledger row is overwritten.
 - Device `last_seen` advances independently from the boot-epoch/sequence watermark. An older boot can prove a later event-time observation without rolling back current device metadata.
 - `ingestion_metrics.identity_collisions` records payload identity collisions on both SQLite and PostgreSQL backends.
+
+- Read models `v_excursion_lot_exposures_effective` and `v_business_impact_records_effective` expose the latest appended revision. KPI summaries and unique-exposure valuation read these effective views, while the original base tables remain unchanged.
