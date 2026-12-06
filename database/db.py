@@ -897,22 +897,23 @@ class Database:
                             f"quality-status:{identity}",
                         ),
                     )
-                else:
-                    # Same transaction: durable alarm-eval work item (P1 crash gap)
-                    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                    conn.execute(
-                        """
-                        INSERT OR IGNORE INTO alarm_eval_outbox
-                        (logical_identity, device_id, zone_id, event_timestamp, temperature,
-                         quality_status, boot_epoch, status, attempts, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
-                        """,
-                        (
-                            identity, env.device_id, env.zone_id,
-                            env.event_timestamp.isoformat().replace("+00:00", "Z"),
-                            env.temperature, env.quality_status.value, env.boot_epoch, now, now,
-                        ),
-                    )
+                # Keep the quality status in the outbox. AlarmEngine explicitly
+                # suppresses temperature conditions for INVALID data while raising
+                # the separate invalid_measurement condition.
+                now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO alarm_eval_outbox
+                    (logical_identity, device_id, zone_id, event_timestamp, temperature,
+                     quality_status, boot_epoch, status, attempts, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+                    """,
+                    (
+                        identity, env.device_id, env.zone_id,
+                        env.event_timestamp.isoformat().replace("+00:00", "Z"),
+                        env.temperature, env.quality_status.value, env.boot_epoch, now, now,
+                    ),
+                )
                 return True
             except sqlite3.IntegrityError as exp:
                 conn.rollback()
