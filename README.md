@@ -55,10 +55,9 @@ cp .env.example .env
 # REQUIRED: change POSTGRES_PASSWORD and GRAFANA_PASSWORD
 # Stack ports bind to 127.0.0.1 only; still do not expose beyond localhost.
 # Compose fails closed if either password is unset. MQTT is anonymous in this demo.
-# Set POSTGRES_PASSWORD and leave:
-#   USE_INPROCESS_BUS=false
-#   COLDCHAIN_DB_URL=postgresql://coldchain:...@timescaledb:5432/coldchain
-#   MQTT_HOST=mosquitto
+# Set POSTGRES_PASSWORD and GRAFANA_PASSWORD. Compose injects the
+# PostgreSQL URL into the simulator container; do not hardcode a DSN in .env.
+# The simulator runs as UID 10001 with a read-only root filesystem.
 
 docker compose up -d
 docker compose run --rm simulator
@@ -185,8 +184,53 @@ Test report: `docs/test_reports/reliability_test_report.md` (see `pytest` output
 5. Grafana → Cold Storage Operations / Data Reliability / Alarm Performance
 6. Import `n8n/workflows/alarm_notification.json` and trigger an alarm path → Mailpit UI `:8025`
 7. Stop Mosquitto briefly, restart, confirm gateway replay (buffer path)
+8. Review retention first: `python scripts/retention_maintenance.py`; apply only after checking the report with `--apply`
 
 ---
+
+---
+
+## Late replay policy
+
+Readings are retained in the raw/validated history according to their quality classification. Alarm evaluation is event-time ordered per alarm condition. If a reading arrives behind the persisted alarm watermark, it is not allowed to rewind alarm state or create a stale clear/activation. The engine records a `late_reading_ignored` quality event with reason `event_time_before_alarm_watermark`. Because the watermark is evaluated per alarm condition, one delayed reading can create more than one quality-event row; this is audit detail, not duplicate sensor ingestion. The reading remains available for historical analysis and does not retroactively rewrite prior alarm decisions.
+
+## Retention and maintenance
+
+The retention runner is conservative and **dry-run by default**:
+
+```bash
+python scripts/retention_maintenance.py
+python scripts/retention_maintenance.py --apply
+```
+
+Defaults (overridable with the matching `RETENTION_*_DAYS` environment variables):
+
+| Data | Default retention |
+|---|---:|
+| Raw and validated sensor readings | 180 days |
+| Data-quality events and quarantine | 365 days |
+| Ingestion metrics | 365 days |
+| Alarm event history | 730 days |
+| Sent notification outbox rows | 180 days |
+| Completed alarm-evaluation and ingestion-retry rows | 30 days |
+| Published gateway buffer rows | 7 days |
+| Failed local spool files | 90 days |
+
+SQLite deletion is performed in bounded batches. On TimescaleDB, expired raw/validated chunks are removed with `drop_chunks`; other PostgreSQL tables are deleted in bounded batches. Review the dry-run report before using `--apply`.
+
+The following are intentionally **not** automatically pruned: pending or failed work, active gateway messages, `message_identity` (deduplication history), alarm lifecycle outbox, notification escalation records, ground truth, inventory movements, dispositions, impact/exposure records, correction revisions, and automation-failure records. These records support recovery, auditability, or business-history integrity. Failed spool files are retained until their explicit failed-file retention period; redrive remains a separate operator action.
+
+The runner is manual by default. If you schedule it externally, use a maintenance window, preserve backups, and monitor the report; no scheduler is enabled by this repository.
+
+## Notification retries and escalation
+
+The n8n template retries failed notification delivery with exponential backoff and jitter, capped at one hour. When the notification outbox exhausts its retry budget, it creates a durable row in `notification_escalations`. A separate workflow branch claims those rows and emails the configured supervisor; escalation-email delivery has its own bounded retry budget. Exhausted escalation rows remain in `failed` for manual intervention.
+
+The workflow is still an importable template: PostgreSQL and SMTP credentials, recipient addresses, and a live n8n acceptance run must be configured by the operator. CI validates the workflow structure and database schema; it does not claim that n8n or SMTP delivery has been live-tested.
+
+## Container security
+
+The application image runs as UID/GID 10001, uses one dependency manifest, includes a dependency/storage health probe, and excludes local secrets and database files from the build context. The Compose simulator service uses a read-only root filesystem, a writable `/data` volume, a bounded `/tmp` tmpfs, no added Linux capabilities, and `no-new-privileges`. MQTT remains an anonymous localhost-only demo service; do not expose it to an untrusted network.
 
 ## Licence & disclaimer
 
