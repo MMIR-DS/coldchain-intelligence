@@ -115,3 +115,57 @@ def test_postgres_concurrent_duplicate_delivery_is_single_insert(db):
         "SELECT COUNT(*) AS n FROM sensor_readings_raw WHERE logical_identity=?",
         (env.logical_identity,),
     )[0]["n"] == 1
+
+
+def test_postgres_last_seen_advances_without_boot_sequence_regression(db):
+    from datetime import datetime, timezone
+
+    device = "zone1-sensor-a"
+    with db.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """UPDATE device_status SET boot_epoch=9, last_sequence=500,
+                   last_seen=%s WHERE device_id=%s""",
+                (datetime(2026, 11, 5, 10, 0, tzinfo=timezone.utc), device),
+            )
+    payload = dict(EXAMPLE_VALID)
+    payload["msg_id"] = f"pg-stage2-{uuid.uuid4()}"
+    payload["device_id"] = device
+    payload["zone_id"] = "zone-1"
+    payload["boot_epoch"] = 8
+    payload["sequence_number"] = 100
+    payload["event_timestamp"] = "2026-11-05T10:30:00Z"
+    env = SensorReadingEnvelope.from_dict(payload)
+    assert db.persist_accepted_reading(env) is True
+    row = db.query(
+        """SELECT last_seen::text AS last_seen, boot_epoch, last_sequence
+           FROM device_status WHERE device_id=?""",
+        (device,),
+    )[0]
+    assert "10:30:00" in row["last_seen"]
+    assert row["boot_epoch"] == 9
+    assert row["last_sequence"] == 500
+
+
+def test_postgres_identity_collision_metric_is_persisted(db):
+    payload = dict(EXAMPLE_VALID)
+    payload["msg_id"] = f"pg-collision-{uuid.uuid4()}"
+    payload["sequence_number"] = uuid.uuid4().int % 2_000_000_000
+    first = SensorReadingEnvelope.from_dict(payload)
+    collision_payload = dict(payload)
+    collision_payload["msg_id"] = f"pg-collision-replay-{uuid.uuid4()}"
+    collision_payload["humidity"] = float(collision_payload.get("humidity") or 40.0) + 1.0
+    collision = SensorReadingEnvelope.from_dict(collision_payload)
+    assert db.persist_accepted_reading(first) is True
+    assert db.persist_accepted_reading(collision) is False
+    rows = db.query("SELECT SUM(identity_collisions) AS total FROM ingestion_metrics")
+    assert int(rows[0]["total"] or 0) >= 1
+
+
+def test_postgres_stage2_correction_ledgers_are_installed(db):
+    rows = db.query(
+        """SELECT to_regclass('public.excursion_lot_exposure_revisions') AS exposure_revisions,
+                  to_regclass('public.business_impact_revisions') AS impact_revisions"""
+    )
+    assert rows[0]["exposure_revisions"] is not None
+    assert rows[0]["impact_revisions"] is not None
