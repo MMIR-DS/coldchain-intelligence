@@ -181,10 +181,10 @@ class ExcursionCorrelationService:
                 mismatched = (
                     abs(float(old["quantity_exposed"]) - float(peak_qty)) > 1e-9
                     or abs(float(old["quantity_time_hours"]) - float(total_qty_time)) > 1e-9
-                    or str(old["exposure_start"]) != str(ex["started_at"])
-                    or str(old["exposure_end"]) != str(exposure_end_s)
+                    or _parse_ts(old["exposure_start"]) != _parse_ts(ex["started_at"])
+                    or _parse_ts(old["exposure_end"]) != _parse_ts(exposure_end_s)
                     or str(old["calc_version"]) != str(CALC_VERSION)
-                    or (str(old.get("known_at") or "") != str(normalized_known_at or ""))
+                    or (_parse_ts(old.get("known_at")) != _parse_ts(normalized_known_at))
                 )
                 if mismatched:
                     if not (correction_reason or "").strip():
@@ -200,10 +200,10 @@ class ExcursionCorrelationService:
                         if str(v["correction_reason"]) == correction_reason.strip()
                         and abs(float(v["quantity_exposed"]) - float(peak_qty)) <= 1e-9
                         and abs(float(v["quantity_time_hours"]) - float(total_qty_time)) <= 1e-9
-                        and str(v["exposure_start"]) == str(ex["started_at"])
-                        and str(v["exposure_end"]) == str(exposure_end_s)
+                        and _parse_ts(v["exposure_start"]) == _parse_ts(ex["started_at"])
+                        and _parse_ts(v["exposure_end"]) == _parse_ts(exposure_end_s)
                         and str(v["calc_version"]) == str(CALC_VERSION)
-                        and str(v.get("known_at") or "") == str(normalized_known_at or "")), None)
+                        and _parse_ts(v.get("known_at")) == _parse_ts(normalized_known_at)), None)
                     if matched:
                         exposure_revision = int(matched["revision"])
                         revision_id = matched["revision_id"]
