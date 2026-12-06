@@ -298,6 +298,15 @@ def test_stale_orphan_closed_only_with_event_time_and_finalizes_exposure(tmp_pat
     )[0]
     assert row["status"] == "closed"
     assert str(row["ended_at"]).startswith("2026-11-05T10:00:00")
+    exposure_count = db.query(
+        "SELECT COUNT(*) AS n FROM excursion_lot_exposures WHERE excursion_id='exc-stale'"
+    )[0]["n"]
+    impact_count = db.query(
+        """SELECT COUNT(*) AS n FROM business_impact_records
+           WHERE excursion_id='exc-stale' AND impact_type='EXPOSURE_VALUE'"""
+    )[0]["n"]
+    assert exposure_count >= 1
+    assert impact_count >= 1
     assert db.query(
         "SELECT COUNT(*) AS n FROM business_automation_failures WHERE stage='unlinked_orphan_missing_event_ts'"
     )[0]["n"] == 1
