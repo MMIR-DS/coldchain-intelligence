@@ -1,6 +1,2 @@
-pydantic>=2.0,<3
-pytest>=7.0
-numpy>=1.24
-pandas>=2.0
-paho-mqtt>=2.0
-psycopg2-binary>=2.9
+# Exact, reproducible dependency set for local development and CI.
+-r requirements.lock
