@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from business import AlarmExcursionBridge, BusinessImpactEngine, ExcursionCorrelationService, InventoryEngine
+from business import AlarmExcursionBridge, BusinessImpactEngine, BusinessKPIService, ExcursionCorrelationService, InventoryEngine
 from database.db import Database
 from shared.config import AppConfig
 from shared.message_envelope import EXAMPLE_VALID, SensorReadingEnvelope
@@ -156,6 +156,20 @@ def test_exposure_and_impact_recalculations_append_correction_versions(tmp_path)
         (base["impact_id"],),
     )
     assert len(rows) == 1
+    effective_exposure = db.query(
+        "SELECT quantity_exposed, revision FROM v_excursion_lot_exposures_effective WHERE exposure_id=?",
+        (first["exposure_id"],),
+    )[0]
+    assert effective_exposure["revision"] == 2
+    assert effective_exposure["quantity_exposed"] == pytest.approx(corrected["quantity_exposed"])
+    effective_impact = db.query(
+        "SELECT amount_minor, revision FROM v_business_impact_records_effective WHERE impact_id=?",
+        (base["impact_id"],),
+    )[0]
+    assert effective_impact["revision"] == 2
+    assert effective_impact["amount_minor"] == revised["amount_minor"]
+    summary = BusinessKPIService(db).product_impact_summary()
+    assert summary["gross_exposure_value_minor"] == revised["amount_minor"]
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         db.execute(
             "UPDATE business_impact_revisions SET correction_reason='rewritten' WHERE revision_id=?",
