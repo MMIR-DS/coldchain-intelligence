@@ -70,7 +70,7 @@ SELECT e.exposure_id, e.excursion_id, e.lot_id, e.zone_id,
        COALESCE(r.exposure_end, e.exposure_end) AS exposure_end,
        COALESCE(r.quantity_time_hours, e.quantity_time_hours) AS quantity_time_hours,
        COALESCE(r.calc_version, e.calc_version) AS calc_version,
-       COALESCE(r.known_at, e.known_at) AS known_at,
+       CASE WHEN r.revision IS NOT NULL THEN r.known_at ELSE e.known_at END AS known_at,
        COALESCE(r.revision, 1) AS revision
 FROM excursion_lot_exposures e
 LEFT JOIN excursion_lot_exposure_revisions r
