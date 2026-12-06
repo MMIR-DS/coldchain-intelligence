@@ -101,7 +101,8 @@ class BusinessImpactEngine:
                 matched = next((v for v in versions
                     if str(v["correction_reason"]) == correction_reason.strip()
                     and int(v["amount_minor"]) == int(amount)
-                    and str(v["assumptions_json"] or "") == assumptions), None)
+                    and str(v["assumptions_json"] or "") == assumptions
+                    and str(v.get("cost_ref") or "") == f"cost@{as_of}"), None)
                 if matched:
                     revision = int(matched["revision"])
                     revision_id = matched["revision_id"]
@@ -112,11 +113,11 @@ class BusinessImpactEngine:
                         """
                         INSERT INTO business_impact_revisions
                         (revision_id, impact_id, revision, amount_minor, currency,
-                         assumptions_json, correction_reason)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                         assumptions_json, cost_ref, correction_reason)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (revision_id, impact_id, revision, amount, self.base_currency,
-                         assumptions, correction_reason.strip()),
+                         assumptions, f"cost@{as_of}", correction_reason.strip()),
                     )
                 return {
                     "impact_id": impact_id,
