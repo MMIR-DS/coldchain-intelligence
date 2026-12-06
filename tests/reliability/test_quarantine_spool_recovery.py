@@ -76,6 +76,14 @@ def test_invalid_reading_quarantine_is_atomic_and_routes_quality_alarm(tmp_path)
     )
     assert len(outbox) == 1
     assert outbox[0]["quality_status"] == "INVALID"
+    from alarm_engine.engine import AlarmEngine
+    service.alarm_engine = AlarmEngine(cfg, db)
+    assert service.process_alarm_outbox() == 1
+    conditions = db.query(
+        "SELECT condition FROM alarm_state WHERE device_id=?",
+        (env.device_id,),
+    )
+    assert {row["condition"] for row in conditions} == {"invalid_measurement"}
 
 
 def test_invalid_reading_quarantine_failure_rolls_back_raw_row(tmp_path):
