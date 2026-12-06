@@ -954,6 +954,9 @@ class Database:
                         "SELECT payload_json FROM sensor_readings_raw WHERE logical_identity=?",
                         (identity,),
                     ).fetchall()
+                if not rows:
+                    # Do not mask an unrelated uniqueness failure as a duplicate.
+                    raise
                 if rows and rows[0]["payload_json"]:
                     existing_payload = json.loads(rows[0]["payload_json"])
                     if identity_comparison_payload(existing_payload) != identity_comparison_payload(env):
