@@ -88,3 +88,28 @@ def test_postgres_invalid_quarantine_failure_rolls_back_raw_and_identity(db):
         "SELECT COUNT(*) AS n FROM message_identity WHERE logical_identity=?",
         (env.logical_identity,),
     )[0]["n"] == 0
+
+
+def test_postgres_timescale_extension_and_raw_hypertable(db):
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM pg_extension WHERE extname='timescaledb'"
+    )[0]["n"] == 1
+    assert db.query(
+        """SELECT COUNT(*) AS n FROM timescaledb_information.hypertables
+           WHERE hypertable_schema='public' AND hypertable_name='sensor_readings_raw'"""
+    )[0]["n"] == 1
+    assert db.query("SELECT time_bucket('1 minute', NOW()) AS bucket")[0]["bucket"] is not None
+
+
+def test_postgres_concurrent_duplicate_delivery_is_single_insert(db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    env = make_env()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda _worker: db.persist_accepted_reading(env), range(3)))
+    assert results.count(True) == 1
+    assert results.count(False) == 2
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM sensor_readings_raw WHERE logical_identity=?",
+        (env.logical_identity,),
+    )[0]["n"] == 1
