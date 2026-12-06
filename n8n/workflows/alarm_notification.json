@@ -1,5 +1,5 @@
 {
-  "name": "ColdChain \u2013 Alarm Notification from Outbox",
+  "name": "ColdChain – Alarm Notification from Outbox",
   "nodes": [
     {
       "parameters": {
@@ -97,7 +97,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "UPDATE notification_outbox SET status=CASE WHEN retry_count+1 >= max_retries THEN 'failed' ELSE 'pending' END, retry_count=retry_count+1, failure_reason='send_failed', claimed_by=NULL, claimed_at=NULL, next_attempt_at=CASE WHEN retry_count+1 >= max_retries THEN NULL ELSE NOW() + INTERVAL '1 minute' END WHERE id={{ $('Claim Pending Notifications').item.json.id }} AND status='claimed';"
+        "query": "WITH updated AS (\n  UPDATE notification_outbox\n  SET status=CASE WHEN retry_count+1 >= max_retries THEN 'failed' ELSE 'pending' END,\n      retry_count=retry_count+1,\n      failure_reason='send_failed',\n      claimed_by=NULL,\n      claimed_at=NULL,\n      next_attempt_at=CASE\n        WHEN retry_count+1 >= max_retries THEN NULL\n        ELSE NOW()\n          + make_interval(secs => LEAST(3600, (60 * POWER(2, LEAST(retry_count, 6)))::int))\n          + random() * INTERVAL '30 seconds'\n      END\n  WHERE id={{ $('Claim Pending Notifications').item.json.id }}\n    AND status='claimed'\n  RETURNING id, notification_id, payload_json, status, failure_reason\n), escalated AS (\n  INSERT INTO notification_escalations\n    (notification_id, outbox_id, payload_json, failure_reason, status, next_attempt_at)\n  SELECT notification_id, id, payload_json, failure_reason, 'pending', NOW()\n  FROM updated\n  WHERE status='failed'\n  ON CONFLICT (notification_id) DO NOTHING\n  RETURNING id\n)\nSELECT updated.*, (SELECT COUNT(*) FROM escalated) AS escalation_created\nFROM updated;"
       },
       "id": "mark-retry",
       "name": "Schedule Retry",
@@ -107,6 +107,72 @@
         1140,
         400
       ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE notification_escalations\nSET status='claimed', claimed_at=NOW()\nWHERE id IN (\n  SELECT id FROM notification_escalations\n  WHERE (status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=NOW()))\n     OR (status='claimed' AND claimed_at IS NOT NULL AND claimed_at<=NOW()-INTERVAL '15 minutes')\n  ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 10\n)\nRETURNING id, notification_id, payload_json, failure_reason, attempt_count;"
+      },
+      "id": "claim-escalations",
+      "name": "Claim Pending Escalations",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        480,
+        620
+      ],
+      "notes": "Durable escalation queue; claims are leased and safely recoverable"
+    },
+    {
+      "parameters": {
+        "fromEmail": "alarms@coldchain.local",
+        "toEmail": "supervisor@coldchain.local",
+        "subject": "=ESCALATED: Notification delivery failed — {{ $json.notification_id }}",
+        "text": "=Notification delivery exhausted its retry budget.\\n\\nReason: {{ $json.failure_reason }}\\n\\nPayload: {{ JSON.stringify($json.payload_json) }}",
+        "options": {
+          "host": "mailpit",
+          "port": 1025,
+          "allowUnauthorizedCerts": true
+        }
+      },
+      "id": "send-escalation",
+      "name": "Send Escalation Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        740,
+        620
+      ],
+      "onError": "continueErrorOutput",
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE notification_escalations\nSET status='sent', sent_at=NOW(), claimed_at=NULL, last_error=NULL\nWHERE id={{ $('Claim Pending Escalations').item.json.id }} AND status='claimed';"
+      },
+      "id": "mark-escalation-sent",
+      "name": "Mark Escalation Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1000,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE notification_escalations\nSET attempt_count=attempt_count+1,\n    status=CASE WHEN attempt_count+1 >= max_attempts THEN 'failed' ELSE 'pending' END,\n    last_error='escalation_send_failed',\n    claimed_at=NULL,\n    next_attempt_at=CASE WHEN attempt_count+1 >= max_attempts THEN NULL\n      ELSE NOW() + make_interval(secs => LEAST(3600, (60 * POWER(2, LEAST(attempt_count, 6)))::int))\n           + random() * INTERVAL '30 seconds' END\nWHERE id={{ $('Claim Pending Escalations').item.json.id }} AND status='claimed';"
+      },
+      "id": "retry-escalation",
+      "name": "Retry Escalation Delivery",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        1000,
+        700
+      ]
     }
   ],
   "connections": {
@@ -115,6 +181,11 @@
         [
           {
             "node": "Claim Pending Notifications",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Claim Pending Escalations",
             "type": "main",
             "index": 0
           }
@@ -156,6 +227,35 @@
         [
           {
             "node": "Schedule Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Pending Escalations": {
+      "main": [
+        [
+          {
+            "node": "Send Escalation Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Escalation Alert": {
+      "main": [
+        [
+          {
+            "node": "Mark Escalation Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retry Escalation Delivery",
             "type": "main",
             "index": 0
           }

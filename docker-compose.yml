@@ -85,6 +85,15 @@ services:
 
   simulator:
     build: .
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     command: python scripts/run_demo.py --duration 120 --interval 5 --seed 42 --delay-on 10 --require-integration
     environment:
       MQTT_HOST: mosquitto

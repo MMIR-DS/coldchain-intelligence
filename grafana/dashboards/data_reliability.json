@@ -12,7 +12,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "targets": [
         {
-          "rawSql": "SELECT bucket_start AS time, messages_received, messages_accepted, messages_rejected, duplicates FROM ingestion_metrics ORDER BY bucket_start",
+          "rawSql": "SELECT bucket_start AS time, messages_received, messages_accepted, messages_rejected, duplicates FROM ingestion_metrics WHERE $__timeFilter(bucket_start) ORDER BY bucket_start",
           "format": "table",
           "refId": "A"
         }
@@ -25,7 +25,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
       "targets": [
         {
-          "rawSql": "SELECT COUNT(*) AS value FROM message_quarantine",
+          "rawSql": "SELECT COUNT(*) AS value FROM message_quarantine WHERE $__timeFilter(received_at)",
           "format": "table",
           "refId": "B"
         }
@@ -38,7 +38,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
       "targets": [
         {
-          "rawSql": "SELECT (SELECT COUNT(*) FROM sensor_readings_raw) AS raw_count, (SELECT COUNT(*) FROM sensor_readings_validated) AS validated_count",
+          "rawSql": "SELECT (SELECT COUNT(*) FROM sensor_readings_raw WHERE $__timeFilter(event_timestamp)) AS raw_count, (SELECT COUNT(*) FROM sensor_readings_validated WHERE $__timeFilter(event_timestamp)) AS validated_count",
           "format": "table",
           "refId": "C"
         }

@@ -37,3 +37,20 @@ def test_database_init_records_migrations(tmp_path):
     rows = db.query("SELECT version FROM schema_migrations")
     versions = {r["version"] for r in rows}
     assert len(versions) >= 1
+
+
+def test_stage3_migration_installs_notification_escalations(tmp_path):
+    db_path = str(tmp_path / "stage3.db")
+    migrate_sqlite(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(notification_escalations)")}
+        assert {
+            "notification_id", "outbox_id", "payload_json", "failure_reason",
+            "status", "attempt_count", "max_attempts", "next_attempt_at",
+            "claimed_at", "sent_at", "last_error",
+        }.issubset(columns)
+        versions = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+        assert "014_stage_3_notification_escalation" in versions
+    finally:
+        conn.close()

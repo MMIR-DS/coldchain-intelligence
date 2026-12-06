@@ -12,7 +12,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "targets": [
         {
-          "rawSql": "SELECT event_timestamp AS time, temperature, zone_id FROM sensor_readings_validated ORDER BY event_timestamp DESC LIMIT 500",
+          "rawSql": "SELECT event_timestamp AS time, temperature, zone_id FROM sensor_readings_validated WHERE $__timeFilter(event_timestamp) ORDER BY event_timestamp DESC LIMIT 500",
           "format": "table",
           "refId": "A"
         }
@@ -37,7 +37,7 @@
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
       "targets": [
         {
-          "rawSql": "SELECT event_timestamp AS time, temperature FROM sensor_readings_validated WHERE zone_id='zone-1' ORDER BY event_timestamp",
+          "rawSql": "SELECT event_timestamp AS time, temperature FROM sensor_readings_validated WHERE zone_id='zone-1' AND $__timeFilter(event_timestamp) ORDER BY event_timestamp",
           "format": "time_series",
           "refId": "C"
         }

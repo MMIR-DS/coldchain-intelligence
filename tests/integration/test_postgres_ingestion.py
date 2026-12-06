@@ -243,3 +243,65 @@ def test_postgres_orphan_excursion_closes_at_last_clear_event_time(db):
     )[0]
     assert row["status"] == "closed"
     assert "09:45:00" in row["ended_at"]
+
+
+def test_postgres_retention_drops_only_expired_hypertable_chunks(db):
+    from datetime import datetime, timezone
+    from scripts.retention_maintenance import run_retention
+
+    identity = f"retention-expired-{uuid.uuid4()}"
+    old_ts = "2020-01-01T00:00:00Z"
+    sequence = uuid.uuid4().int % 2_000_000_000
+    db.execute(
+        """INSERT INTO message_identity
+           (logical_identity,device_id,boot_epoch,sequence_number,msg_id)
+           VALUES (?,?,?,?,?)""",
+        (identity, "zone1-sensor-a", 1, sequence, f"msg-{identity}"),
+    )
+    db.execute(
+        """INSERT INTO sensor_readings_raw
+           (logical_identity,msg_id,device_id,zone_id,boot_epoch,sequence_number,
+            event_timestamp,payload_json)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (identity, f"msg-{identity}", "zone1-sensor-a", "zone-1", 1,
+         sequence, old_ts, "{}"),
+    )
+    db.execute(
+        """INSERT INTO sensor_readings_validated
+           (logical_identity,device_id,zone_id,event_timestamp,quality_status)
+           VALUES (?,?,?,?, 'OK')""",
+        (identity, "zone1-sensor-a", "zone-1", old_ts),
+    )
+    report = run_retention(
+        db, apply=True, now=datetime(2026, 12, 6, tzinfo=timezone.utc)
+    )
+    assert any(row["table"] == "sensor_readings_raw" and row["deleted_rows"] >= 1 for row in report)
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM sensor_readings_raw WHERE logical_identity=?",
+        (identity,),
+    )[0]["n"] == 0
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM sensor_readings_validated WHERE logical_identity=?",
+        (identity,),
+    )[0]["n"] == 0
+    # The long-lived identity registry is intentionally not subject to retention.
+    assert db.query(
+        "SELECT COUNT(*) AS n FROM message_identity WHERE logical_identity=?",
+        (identity,),
+    )[0]["n"] == 1
+
+
+def test_postgres_notification_escalation_queue_is_provisioned(db):
+    notification_id = f"stage3-escalation-{uuid.uuid4()}"
+    db.execute(
+        """INSERT INTO notification_escalations
+           (notification_id,outbox_id,payload_json,failure_reason,status)
+           VALUES (?,?,?::jsonb,?,'pending')""",
+        (notification_id, 0, '{"condition":"high_temperature"}', "smtp_retry_budget_exhausted"),
+    )
+    row = db.query(
+        "SELECT status, failure_reason FROM notification_escalations WHERE notification_id=?",
+        (notification_id,),
+    )[0]
+    assert row["status"] == "pending"
+    assert row["failure_reason"] == "smtp_retry_budget_exhausted"

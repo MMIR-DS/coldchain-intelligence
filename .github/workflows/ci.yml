@@ -73,6 +73,11 @@ jobs:
         run: |
           bash -n scripts/*.sh
           ! grep -nE '^EOF$|/home/workdir' scripts/*.sh || (echo 'Stray heredoc or workdir path in scripts' && exit 1)
+      - name: Build and inspect hardened application image
+        run: |
+          docker build --pull=false -t coldchain-intelligence:ci .
+          test "$(docker image inspect coldchain-intelligence:ci --format '{{.Config.User}}')" = "10001:10001"
+          docker image inspect coldchain-intelligence:ci --format '{{json .Config.Healthcheck}}' | grep -q 'healthcheck.py'
       - name: Unit and reliability tests
         run: python -m pytest tests/ --ignore=tests/integration -v --tb=short
       - name: Mandatory Mosquitto and TimescaleDB integration tests

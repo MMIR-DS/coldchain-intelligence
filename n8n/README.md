@@ -1,28 +1,34 @@
-# n8n workflow — template only
+# n8n workflow — importable notification and escalation template
 
-`workflows/alarm_notification.json` is an **importable template**, not a plug-and-play production workflow.
+`workflows/alarm_notification.json` is an importable template, not a preconfigured or production-activated workflow.
 
-Before it can run you must:
+## Setup
 
-1. Update the existing workflow with `workflows/alarm_notification.json` while
-   keeping it inactive. This file is only a template; it does not change the
-   workflow already saved in n8n.
-2. Create and attach **PostgreSQL credentials** pointing at the project database
-   (`notification_outbox` table).
-3. Create and attach **SMTP credentials** (e.g. Mailpit on localhost:1025).
-4. Confirm the claim → send → mark-sent / retry path against your n8n version.
-5. Reconcile any existing `claimed` rows before activating the workflow. Do not
-   reset them to `pending` until you have checked whether a message was already sent.
-6. Activate the workflow only after testing both a non-empty claim and an empty
-   outbox. The template does not activate itself or attach credentials.
+1. Import or update the workflow in n8n and keep it inactive.
+2. Create and attach PostgreSQL credentials for the project database.
+3. Create and attach SMTP credentials. Mailpit is the local demo SMTP service; replace the demo recipient with an operator-controlled escalation address.
+4. Confirm the claim → send → mark-sent / retry path against the n8n version you run.
+5. Confirm the `notification_escalations` table exists. PostgreSQL schema initialization creates it; SQLite migration `014_stage_3_notification_escalation` creates the local equivalent.
+6. Reconcile existing `claimed` rows before activation. Do not reset them to `pending` until you have checked whether a message was already sent.
+7. Test a non-empty notification outbox, an empty outbox, a transient SMTP failure, terminal notification failure, and escalation-email failure before activation.
 
-The claim query claims `pending` rows and reclaims `claimed` rows after a 15-minute
-lease expires. Reclaim creates at-least-once delivery: if SMTP accepted a message
-but n8n lost its state before marking it sent, reconciliation or duplicate delivery
-may occur. Monitor claims and sent rows; do not treat delivery as exactly once.
+## Delivery and retry semantics
 
-Until those steps are done, treat outbox rows as durable intent only; the Python
-side writes them, but email delivery is not automatically verified.
+- Notification delivery is **at-least-once**, not exactly-once. SMTP can accept a message while n8n loses the state update; a lease expiry can therefore cause a duplicate.
+- Notification retries use exponential backoff with jitter, capped at one hour, and stop after the row's `max_retries` budget.
+- Exhausting the notification retry budget changes the outbox row to `failed` and creates one durable `notification_escalations` record per `notification_id`.
+- A separate scheduled branch claims escalation records with `FOR UPDATE SKIP LOCKED`, sends the supervisor alert, and marks it sent.
+- Escalation email has its own bounded retry budget. If that budget is exhausted, the escalation row remains `failed` for manual intervention; it is not silently discarded.
+- Claimed notification and escalation rows use a 15-minute lease. A later workflow poll can reclaim an expired claim.
 
-Delivery is at-least-once: if SMTP accepts a message but n8n fails before updating
-the row to `sent`, an expired claim can be retried and may send a duplicate.
+## Operational checks
+
+Monitor:
+
+- `notification_outbox` rows with `status='failed'`
+- `notification_escalations` rows with `status IN ('pending','claimed','failed')`
+- aged `claimed` rows, SMTP connectivity, and n8n execution failures
+
+The template uses demo sender/recipient values and Mailpit host/port. Configure actual addresses, credentials, SMTP TLS requirements, and n8n ownership/security settings before using it outside the local demo. CI checks the JSON structure and database schema but does **not** prove live n8n execution or real email delivery.
+
+Do not describe notification delivery as exactly-once or the n8n workflow as production-validated.

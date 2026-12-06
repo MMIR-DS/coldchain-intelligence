@@ -1,10 +1,33 @@
-ColdChain Intelligence — Correctness & Integrity Sprint
-Date: 2026-11-27
-- Lifecycle lease ownership is fenced through transactional bridge effects
-- Alarm-to-excursion correlation uses event time and rejects ambiguity
-- USD-only disposition policy enforced
-- Compose requires explicit PostgreSQL and Grafana passwords
-- Docker TimescaleDB + Mosquitto smoke: 135 raw readings, 135 alarm evaluations, 2 lifecycle events processed
-- 155 passed
-- Demo timestamps use current UTC; alarm KPIs are scoped to the latest scenario
-- Grafana dashboards default to a 30-day window
+ColdChain Intelligence — Final Reliability & Operational Hardening
+Date: 2026-12-06
+
+Stage 1 — ingestion reliability
+- Typed quarantine spool replay and atomic invalid-reading quarantine persistence
+- MQTT callback retry storm removed; bounded transport reconnect behavior
+- Live Mosquitto and TimescaleDB integration coverage in CI
+
+Stage 2 — business correctness
+- Canonical zone excursions with duplicate merge lineage and event-time recovery
+- Append-only exposure and impact corrections with effective read models
+- Device liveness separated from sequence watermark
+- Identity collision metrics persisted across SQLite and PostgreSQL
+
+Stage 3 — final operational hardening
+- Explicit late-replay policy and regression coverage
+- Dry-run-first retention runner; bounded deletes and TimescaleDB chunk pruning
+- Historical Grafana queries constrained by selected dashboard time range
+- Exponential notification retry, durable escalation outbox and bounded supervisor-alert retry
+- Non-root application image, healthcheck, secret-excluding build context and restricted Compose simulator
+
+Final Stage 3 CI — PR #4, run #39
+- 178 unit/reliability tests passed
+- 14 live integration tests passed (Mosquitto + TimescaleDB/PostgreSQL, retention and Compose configuration)
+- Hardened Docker image built and inspected successfully (UID/GID 10001)
+- Demo smoke: 160 messages; 160 raw readings; 3 true positives; 0 false positives; 0 false negatives
+- Gateway: 160 published, 0 failed publishes, 0 pending
+
+Remaining acceptance limitations
+- Full Compose simulator → Mosquitto → TimescaleDB path not yet run as one end-to-end acceptance test
+- Grafana UI rendering not exercised
+- n8n workflow and SMTP delivery are template/schema-tested, not live-executed
+- Educational/portfolio prototype; not production-certified industrial software

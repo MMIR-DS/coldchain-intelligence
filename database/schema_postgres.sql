@@ -209,6 +209,24 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
 CREATE INDEX IF NOT EXISTS idx_outbox_status
     ON notification_outbox (status, next_attempt_at);
 
+CREATE TABLE IF NOT EXISTS notification_escalations (
+    id              BIGSERIAL PRIMARY KEY,
+    notification_id TEXT NOT NULL UNIQUE,
+    outbox_id       BIGINT NOT NULL,
+    payload_json    JSONB NOT NULL,
+    failure_reason  TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    attempt_count   INTEGER NOT NULL DEFAULT 0,
+    max_attempts    INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TIMESTAMPTZ,
+    claimed_at      TIMESTAMPTZ,
+    sent_at         TIMESTAMPTZ,
+    last_error      TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_notification_escalations_due
+    ON notification_escalations(status, next_attempt_at, id);
+
 CREATE TABLE IF NOT EXISTS ingestion_metrics (
     bucket_start        TIMESTAMPTZ PRIMARY KEY,
     messages_received   INTEGER DEFAULT 0,
