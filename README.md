@@ -157,8 +157,11 @@ Full formulas: `docs/kpi_dictionary/kpi_dictionary.md`.
 | PostgreSQL/Timescale backend | **Live integration-tested in CI** (schema, hypertable, deduplication, atomic invalid quarantine) |
 | Paho MQTT transport | **Live Mosquitto integration-tested in CI** (QoS 1 failure handling and persistent-session recovery) |
 | Combined simulator → Mosquitto → TimescaleDB Compose path | **Not yet covered end-to-end by CI; run the documented host acceptance procedure** |
-| Grafana 3 dashboards + datasource | **Present; live render needs Docker** |
-| n8n Postgres outbox + Mailpit workflow | **Template only** — needs credentials; not auto-runnable |
+| Grafana 3 dashboards + datasource | **Present; historical queries are time-bounded and tested; live render needs Docker** |
+| n8n Postgres outbox + Mailpit workflow | **Template with bounded retries + durable escalation** — schema/JSON tested; credentials and live n8n/SMTP acceptance remain operator tasks |
+| Late replay | **Event-time watermark enforced; delayed readings audited without rewinding alarms** |
+| Retention | **Dry-run-first SQLite / TimescaleDB maintenance runner; protected audit/business records** |
+| Container hardening | **Non-root image, healthcheck, restricted Compose simulator; image build tested in CI** |
 
 Test report: `docs/test_reports/reliability_test_report.md` (see `pytest` output / VERSION.txt).
 
