@@ -8,19 +8,68 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      mosquitto:
+        image: eclipse-mosquitto:2.0
+        ports:
+          - 1883:1883
+        options: >-
+          --health-cmd "mosquitto_sub -h localhost -t '$$SYS/broker/version' -C 1 -W 5"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      timescaledb:
+        image: timescale/timescaledb:2.17.2-pg16
+        env:
+          POSTGRES_USER: coldchain
+          POSTGRES_PASSWORD: ci_coldchain_password
+          POSTGRES_DB: coldchain
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U coldchain -d coldchain"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      MQTT_HOST: 127.0.0.1
+      MQTT_PORT: "1883"
+      COLDCHAIN_DB_URL: postgresql://coldchain:ci_coldchain_password@127.0.0.1:5432/coldchain
+      COLDCHAIN_REQUIRE_INTEGRATION: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Wait for integration services
+        run: |
+          for i in {1..30}; do
+            pg_isready -h 127.0.0.1 -p 5432 -U coldchain -d coldchain && break
+            sleep 2
+          done
+          python - <<'PY'
+          import socket, time
+          deadline = time.time() + 60
+          while time.time() < deadline:
+              try:
+                  socket.create_connection(("127.0.0.1", 1883), timeout=2).close()
+                  break
+              except OSError:
+                  time.sleep(2)
+          else:
+              raise SystemExit("Mosquitto did not become ready")
+          PY
       - name: Shell script hygiene
         run: |
           bash -n scripts/*.sh
           ! grep -nE '^EOF$|/home/workdir' scripts/*.sh || (echo 'Stray heredoc or workdir path in scripts' && exit 1)
-      - name: Run tests
-        run: python -m pytest tests/ -v --tb=short
+      - name: Unit and reliability tests
+        run: python -m pytest tests/unit tests/reliability tests/business -v --tb=short
+      - name: Mandatory Mosquitto and TimescaleDB integration tests
+        run: python -m pytest tests/integration/ -v --tb=short
       - name: Local demo smoke
         env:
           COLDCHAIN_DATA: ${{ runner.temp }}/coldchain-ci-data
