@@ -355,26 +355,25 @@ class AlarmExcursionBridge:
             if event_ts:
                 close_ts = event_ts
             else:
-                last_event = self.db.query(
+                last_events = self.db.query(
                     """
-                    SELECT MAX(event_ts) AS event_ts FROM (
-                        SELECT cleared_at AS event_ts
-                        FROM excursion_alarm_links
-                        WHERE excursion_id=? AND cleared_at IS NOT NULL
-                        UNION ALL
-                        SELECT cleared_at AS event_ts
-                        FROM alarm_state
-                        WHERE zone_id=? AND condition IN ('high_temperature','low_temperature')
-                          AND cleared_at IS NOT NULL
-                        UNION ALL
-                        SELECT occurred_at AS event_ts
-                        FROM alarm_lifecycle_outbox
-                        WHERE zone_id=? AND event_type='cleared'
-                    )
+                    SELECT CAST(cleared_at AS TEXT) AS event_ts
+                    FROM excursion_alarm_links
+                    WHERE excursion_id=? AND cleared_at IS NOT NULL
+                    UNION ALL
+                    SELECT CAST(cleared_at AS TEXT) AS event_ts
+                    FROM alarm_state
+                    WHERE zone_id=? AND condition IN ('high_temperature','low_temperature')
+                      AND cleared_at IS NOT NULL
+                    UNION ALL
+                    SELECT CAST(occurred_at AS TEXT) AS event_ts
+                    FROM alarm_lifecycle_outbox
+                    WHERE zone_id=? AND event_type='cleared'
                     """,
                     (eid, zone_id, zone_id),
                 )
-                close_ts = last_event[0]["event_ts"] if last_event else None
+                event_times = [r["event_ts"] for r in last_events if r["event_ts"]]
+                close_ts = max(event_times, key=_event_time) if event_times else None
             if not close_ts:
                 self.record_transition_failure(
                     stage="orphan_reconcile_missing_event_ts",
