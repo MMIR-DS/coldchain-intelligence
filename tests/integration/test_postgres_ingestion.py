@@ -26,10 +26,10 @@ def db():
     return PostgresDatabase(DSN, AppConfig())
 
 
-def make_env(sequence: int, quality: str = "OK"):
+def make_env(sequence: int | None = None, quality: str = "OK"):
     data = dict(EXAMPLE_VALID)
     data["msg_id"] = f"pg-it-{uuid.uuid4()}"
-    data["sequence_number"] = sequence
+    data["sequence_number"] = sequence or (uuid.uuid4().int % 2_000_000_000)
     data["quality_status"] = quality
     return SensorReadingEnvelope.from_dict(data)
 
@@ -63,16 +63,15 @@ def test_postgres_invalid_quarantine_failure_rolls_back_raw_and_identity(db):
                 CREATE OR REPLACE FUNCTION ci_fail_invalid_quarantine()
                 RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
-                    IF NEW.record_id = %s THEN
-                        RAISE EXCEPTION 'injected quarantine failure';
-                    END IF;
-                    RETURN NEW;
+                    RAISE EXCEPTION 'injected quarantine failure';
                 END;
                 $$;
-                CREATE OR REPLACE TRIGGER ci_fail_invalid_quarantine
+            """)
+            cur.execute("""
+                CREATE TRIGGER ci_fail_invalid_quarantine
                 BEFORE INSERT ON message_quarantine
-                FOR EACH ROW EXECUTE FUNCTION ci_fail_invalid_quarantine();
-            """, (f"quality-status:{env.logical_identity}",))
+                FOR EACH ROW EXECUTE FUNCTION ci_fail_invalid_quarantine()
+            """)
     try:
         with pytest.raises(Exception, match="injected quarantine failure"):
             db.persist_accepted_reading(env)
